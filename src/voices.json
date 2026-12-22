@@ -1,0 +1,25 @@
+{
+  "voice": {
+    "start": "Поехали! Давай узнаем, кто спрятался в вагонах!",
+    "who1": "Ой! Кто это там? Нажми ещё раз!",
+    "who2": "Интересно, кто же это?",
+    "who3": "Угадай, кто прячется!",
+    "cow": "Это корова!",
+    "pig": "Это свинка!",
+    "sheep": "Это овечка!",
+    "dog": "Это собачка!",
+    "rooster": "Это петушок!",
+    "hint": "Кто-то ещё прячется. Послушай!",
+    "all": "Ура! Все нашлись!",
+    "finish": "Приехали! Молодец!",
+    "again": "Поедем ещё?"
+  },
+  "sfx": {
+    "cow": { "seconds": 2, "prompt": "Single friendly cow moo, cartoon style for toddlers, clean, no background" },
+    "pig": { "seconds": 1.5, "prompt": "Cute little pig oinking twice, cartoon style for toddlers, clean, no background" },
+    "sheep": { "seconds": 1.5, "prompt": "Single cute sheep baa, cartoon style for toddlers, clean, no background" },
+    "dog": { "seconds": 1.2, "prompt": "Small friendly puppy barking twice, happy, clean, no background" },
+    "rooster": { "seconds": 2.5, "prompt": "Cheerful rooster crowing cock-a-doodle-doo once, cartoon style, clean, no background" },
+    "whistle": { "seconds": 1.5, "prompt": "Toy steam train whistle, two short friendly toots, soft, clean, no background" }
+  }
+}
