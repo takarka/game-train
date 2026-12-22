@@ -30,5 +30,6 @@ ELEVENLABS_API_KEY=... ELEVENLABS_VOICE_ID=... npm run voices
 
 - `src/main.ts` — ход поездки, камера, касания, альбом
 - `src/animals.ts`, `src/train.ts`, `src/world.ts` — модели и мир
+- `scripts/build-animals.mjs` — формы и цвета животных; после правок запустить `npm run animals`
 - `src/sound.ts` — звук и музыка
 - `src/kit.ts` — общие детали моделей и анимации

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ANIMALS, makeAnimal, portraits, type AnimalId } from './animals';
+import { ANIMALS, blink, initAnimals, makeAnimal, portraits, type AnimalId } from './animals';
 import { add, after, ballGeo, boxGeo, cylGeo, easeOutBack, tween, updateTweens } from './kit';
 import * as sound from './sound';
 import { read, write } from './storage';
@@ -13,7 +13,9 @@ const GUESS_PAUSE = 0.7;       // защита от случайного дво�
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+initAnimals(renderer);
+const pics = portraits(renderer);
 renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 0.5, 400);
@@ -256,7 +258,6 @@ function arrive() {
 }
 
 // ---------- Альбом ----------
-const pics = portraits();
 function showAlbum() {
   $('cards').replaceChildren(...ANIMALS.map(id => {
     const b = document.createElement('button'), img = new Image(), got = save.album.includes(id);
@@ -374,6 +375,7 @@ function update(dt: number) {
   }
   for (const w of wagons) {
     const a = w.animal;
+    blink(a, time, w.index);
     if (w.state === 'found') {
       a.head.rotation.z = Math.sin(time * 4 + w.index) * 0.12;
       if (!w.busy && phase === 'ride') a.root.position.y = STAND + Math.abs(Math.sin(time * 4 + w.index)) * 0.16;

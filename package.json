@@ -7,6 +7,7 @@
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
+    "animals": "node scripts/build-animals.mjs",
     "voices": "node scripts/generate-audio.mjs"
   },
   "dependencies": {
