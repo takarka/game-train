@@ -10,14 +10,20 @@ export function mat(color: number) {
   if (!m) mats.set(color, m = new THREE.MeshLambertMaterial({ color }));
   return m;
 }
+// Блестящий вариант тех же цветов: поезд сделан из «винила», как и животные
+export const glossy = { env: null as THREE.Texture | null };
+const glossMats = new Map<number, THREE.MeshStandardMaterial>();
+function glossMat(color: number) {
+  let m = glossMats.get(color);
+  if (!m) glossMats.set(color, m = new THREE.MeshStandardMaterial({ color, roughness: 0.4, envMap: glossy.env, envMapIntensity: 0.22 }));
+  return m;
+}
 function geo(key: string, make: () => THREE.BufferGeometry) {
   let g = geos.get(key);
   if (!g) geos.set(key, g = make());
   return g;
 }
 export const ballGeo = () => geo('ball', () => new THREE.SphereGeometry(1, 24, 16));
-export const lowBallGeo = () => geo('lowball', () => new THREE.SphereGeometry(1, 14, 9));
-export const tinyBallGeo = () => geo('tinyball', () => new THREE.SphereGeometry(1, 7, 5));
 export const plainBoxGeo = (w: number, h: number, d: number) => geo(`pbox${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d));
 export const boxGeo = (w: number, h: number, d: number, r = 0.08) =>
   geo(`box${w},${h},${d},${r}`, () => new RoundedBoxGeometry(w, h, d, 2, r));
@@ -35,7 +41,7 @@ export function add(parent: THREE.Object3D, g: THREE.BufferGeometry, color: numb
   return m;
 }
 /** Склеивает детали одного цвета внутри группы: вместо десятков отрисовок — несколько. */
-export function bake(g: THREE.Object3D, key: string) {
+export function bake(g: THREE.Object3D, key: string, gloss = false) {
   const byMat = new Map<THREE.Material, THREE.Mesh[]>();
   for (const c of g.children) if (c instanceof THREE.Mesh) {
     const list = byMat.get(c.material);
@@ -47,7 +53,7 @@ export function bake(g: THREE.Object3D, key: string) {
         c.updateMatrix();
         const n = c.geometry.index ? c.geometry.toNonIndexed() : c.geometry.clone();
         return n.applyMatrix4(c.matrix);
-      }))), m);
+      }))), gloss ? glossMat((m as THREE.MeshLambertMaterial).color.getHex()) : m);
     merged.castShadow = list.some(c => c.castShadow);
     merged.receiveShadow = true;
     g.remove(...list);
@@ -62,20 +68,13 @@ export function group(parent: THREE.Object3D, x = 0, y = 0, z = 0) {
   parent.add(g);
   return g;
 }
-export function eyes(p: THREE.Object3D, y: number, z: number, dx: number, r: number) {
-  for (const s of [-1, 1]) {
-    ball(p, 0xffffff, [s * dx, y, z], [r, r * 1.15, r * 0.6]);
-    ball(p, 0x222222, [s * dx * 0.93, y, z + r * 0.4], [r * 0.6, r * 0.72, r * 0.35]);
-    ball(p, 0xffffff, [s * dx * 0.93 + r * 0.2, y + r * 0.3, z + r * 0.7], r * 0.18);
-  }
-}
-
 // ---------- Анимации ----------
 interface Tween { t: number; dur: number; fn: (k: number) => void; done?: () => void }
 let tweens: Tween[] = [];
 export function tween(dur: number, fn: (k: number) => void, delay = 0, done?: () => void) {
   tweens.push({ t: -delay, dur, fn, done });
 }
+export const clearTweens = () => { tweens = []; };
 export const after = (sec: number, fn: () => void) => tween(0.001, () => {}, sec, fn);
 export function updateTweens(dt: number) {
   const now = tweens;

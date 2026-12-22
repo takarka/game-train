@@ -1,8 +1,11 @@
 import * as THREE from 'three';
-import { add, bake, ball, ballGeo, boxGeo, cylGeo, group, lowBallGeo, mat, plainBoxGeo, tinyBallGeo } from './kit';
+import { add, bake, ball, ballGeo, boxGeo, cylGeo, group, mat, plainBoxGeo } from './kit';
+import { propGeo, propMat, type PropId } from './models';
+import { ROUTES, type RouteId } from './routes';
 
 export const LENGTH = 420;   // путь от станции А (x = 0) до станции Б
-const X0 = -80, X1 = LENGTH + 90;
+export const SIGNAL_X = LENGTH - 42;
+const X0 = -80, X1 = LENGTH + 90, RIVER = 205;
 
 /** Плавные изгибы дороги; у станций путь прямой. */
 export function trackZ(x: number) {
@@ -20,62 +23,205 @@ function rng(seed: number) {
   };
 }
 
-type Item = { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry?: number; c?: number };
-function instances(scene: THREE.Scene, geo: THREE.BufferGeometry, color: number, items: Item[], shadow = true) {
+interface Item { x: number; y?: number; z: number; s?: number | [number, number, number]; ry?: number; c?: number }
+function instances(root: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, items: Item[], shadow = true) {
   // Делим по участкам, чтобы видеокарта рисовала только видимые
   const chunks = new Map<number, Item[]>();
   for (const it of items) {
-    const k = Math.floor(it.x / 60);
+    const k = Math.floor(it.x / 40);
     if (!chunks.has(k)) chunks.set(k, []);
     chunks.get(k)!.push(it);
   }
   const d = new THREE.Object3D(), c = new THREE.Color();
   for (const list of chunks.values()) {
-    const im = new THREE.InstancedMesh(geo, mat(color), list.length);
+    const im = new THREE.InstancedMesh(geo, m, list.length);
     list.forEach((it, i) => {
-      d.position.set(it.x, it.y, it.z);
+      d.position.set(it.x, it.y ?? 0, it.z);
       d.rotation.set(0, it.ry ?? 0, 0);
-      d.scale.set(it.sx, it.sy, it.sz);
+      if (Array.isArray(it.s)) d.scale.set(...it.s); else d.scale.setScalar(it.s ?? 1);
       d.updateMatrix();
       im.setMatrixAt(i, d.matrix);
-      if (it.c !== undefined) im.setColorAt(i, c.set(it.c));
+      im.setColorAt(i, c.set(it.c ?? 0xffffff));
     });
     im.castShadow = shadow;
     im.receiveShadow = true;
     im.computeBoundingSphere();
-    scene.add(im);
+    root.add(im);
   }
 }
+function prop(root: THREE.Object3D, id: PropId, x: number, z: number, s = 1, ry = 0) {
+  const m = new THREE.Mesh(propGeo(id), propMat);
+  m.position.set(x, 0, z);
+  m.scale.setScalar(s);
+  m.rotation.y = ry;
+  m.castShadow = m.receiveShadow = true;
+  root.add(m);
+  return m;
+}
 
-function station(scene: THREE.Scene, x: number, color: number) {
-  const g = group(scene, x);
-  add(g, boxGeo(28, 0.5, 4), 0xe9d3ab, [0, 0.25, 4.1]);
+function station(root: THREE.Object3D, x: number, roof: number, key: string) {
+  const g = group(root, x);
+  add(g, boxGeo(28, 0.5, 4, 0.15), 0xe9d3ab, [0, 0.25, 4.1]);
   add(g, boxGeo(28, 0.52, 0.3), 0xffffff, [0, 0.26, 2.2]);
-  add(g, boxGeo(28, 0.5, 5), 0xe9d3ab, [0, 0.25, -4.700]);
-  add(g, boxGeo(8, 3.4, 3), 0xfff3d6, [0, 2.2, -5.5]);
-  add(g, boxGeo(9, 0.5, 4.2), color, [0, 4.1, -5.5]);
-  add(g, boxGeo(6, 0.5, 2.6), color, [0, 4.6, -5.5]);
-  add(g, cylGeo(0.75, 0.75, 0.2, 32), 0xffffff, [0, 3.2, -3.95], [1, 1, 1], [Math.PI / 2, 0, 0]);
-  add(g, boxGeo(0.09, 0.5, 0.05, 0.02), 0x333333, [0, 3.4, -3.82]);
-  add(g, boxGeo(0.38, 0.09, 0.05, 0.02), 0x333333, [0.15, 3.2, -3.82]);
+  add(g, boxGeo(28, 0.5, 5, 0.15), 0xe9d3ab, [0, 0.25, -4.7]);
+  add(g, boxGeo(8, 3.4, 3, 0.3), 0xfff3d6, [0, 2.2, -5.5]);
+  add(g, boxGeo(9.2, 0.7, 4.4, 0.34), roof, [0, 4.1, -5.5]);
+  add(g, boxGeo(6.2, 0.8, 3, 0.38), roof, [0, 4.6, -5.5]);
+  add(g, cylGeo(0.85, 0.85, 0.2, 32), roof, [0, 3.0, -4.0], [1, 1, 1], [Math.PI / 2, 0, 0]);
+  add(g, cylGeo(0.7, 0.7, 0.24, 32), 0xffffff, [0, 3.0, -3.97], [1, 1, 1], [Math.PI / 2, 0, 0]);
+  add(g, boxGeo(0.09, 0.46, 0.05, 0.02), 0x333333, [0, 3.18, -3.82]);
+  add(g, boxGeo(0.36, 0.09, 0.05, 0.02), 0x333333, [0.14, 3.0, -3.82]);
+  add(g, boxGeo(1.3, 1.7, 0.12, 0.05), 0x9a6a42, [0, 1.3, -3.97]);
   for (const s of [-1, 1]) {
-    add(g, boxGeo(1.3, 1.3, 0.1), 0x9adcf5, [s * 2.4, 2.4, -3.97]);
+    add(g, boxGeo(1.6, 1.6, 0.12, 0.05), 0xffffff, [s * 2.4, 2.1, -3.98]);
+    add(g, boxGeo(1.3, 1.3, 0.14, 0.05), 0x9adcf5, [s * 2.4, 2.1, -3.96]);
     for (let i = 0; i < 7; i++) // флажки
       add(g, cylGeo(0.28, 0.01, 0.5, 4), [0xe2452f, 0xffc928, 0x4fb45a][i % 3], [s * (5 + i * 1.3), 4 - Math.sin((i / 6) * Math.PI) * 0.7, -4], [1, 1, 0.2]);
-    for (const px of [4.5, 13.3]) add(g, cylGeo(0.1, 0.1, 4), 0xffffff, [s * px, 2.2, -4]);
+    for (const px of [4.6, 13.3]) {
+      add(g, cylGeo(0.12, 0.12, 4), 0xffffff, [s * px, 2.2, -4]);
+      ball(g, 0xffc928, [s * px, 4.3, -4], 0.24);
+    }
+    add(g, boxGeo(2.4, 0.16, 0.7, 0.07), 0xc98d5e, [s * 8.5, 1.0, -4.6]); // скамейки
+    add(g, boxGeo(2.4, 0.6, 0.14, 0.06), 0xc98d5e, [s * 8.5, 1.5, -4.95]);
+    for (const dx of [-0.9, 0.9]) add(g, boxGeo(0.14, 0.5, 0.5, 0.05), 0x2f3b55, [s * 8.5 + dx, 0.75, -4.6]);
   }
-  bake(g, `station${x}`);
+  bake(g, key);
 }
+
+function bridge(root: THREE.Object3D, key: string) {
+  const g = group(root, RIVER, 0, trackZ(RIVER));
+  g.rotation.y = trackYaw(RIVER);
+  const RED = 0xec4531;
+  add(g, boxGeo(20, 0.14, 4.6, 0.05), 0xc98d5e, [0, 0.05, 0]);
+  for (const s of [-1, 1]) for (const z of [-2.2, 2.2]) {
+    add(g, boxGeo(0.8, 1.1, 0.8, 0.2), 0xb9c3ce, [s * 9.8, 0.5, z]);
+    ball(g, 0xffc62e, [s * 9.8, 1.25, z], 0.32);
+  }
+  add(g, boxGeo(19, 0.18, 0.18, 0.07), RED, [0, 0.75, 2.2]); // спереди низко, чтобы не закрывать вагоны
+  for (let i = 0; i <= 12; i++) add(g, boxGeo(0.14, 0.75, 0.14, 0.05), RED, [-9 + i * 1.5, 0.4, 2.2]);
+  for (let i = 0; i < 16; i++) { // сзади арка
+    const a = (x: number) => 0.8 + 3.4 * (1 - (x / 9.4) ** 2), x0 = -9.4 + i * 1.175, x1 = x0 + 1.175, dy = a(x1) - a(x0);
+    add(g, boxGeo(1, 0.34, 0.34, 0.12), RED, [(x0 + x1) / 2, (a(x0) + a(x1)) / 2, -2.2], [Math.hypot(1.175, dy) + 0.1, 1, 1], [0, 0, Math.atan2(dy, 1.175)]);
+    if (i) add(g, boxGeo(0.12, 1, 0.12, 0.04), 0xffffff, [x0, a(x0) / 2, -2.2], [1, a(x0), 1]);
+  }
+  bake(g, key);
+}
+
+type Landmark = (root: THREE.Object3D, x: number, w: World) => void;
+const barn: Landmark = (root, x) => {
+  const b = group(root, x, 0, -17);
+  add(b, boxGeo(7, 4.4, 5, 0.2), 0xe04c33, [0, 2.2, 0]);
+  add(b, cylGeo(3.1, 3.1, 7.6, 6), 0x8a4b32, [0, 4.4, 0], [0.6, 1, 1], [0, 0, Math.PI / 2]);
+  add(b, boxGeo(2.6, 3, 0.14, 0.06), 0xffffff, [0, 1.5, 2.52]);
+  add(b, boxGeo(2.1, 2.6, 0.16, 0.06), 0xb03a24, [0, 1.35, 2.56]);
+  for (const s of [-1, 1]) add(b, boxGeo(0.2, 3.1, 0.1, 0.04), 0xffffff, [0, 1.35, 2.66], [1, 1, 1], [0, 0, s * 0.68]);
+  add(b, cylGeo(1.3, 1.3, 7), 0xe6ebf0, [5.6, 3.5, 0]);
+  for (const y of [2, 4, 6]) add(b, cylGeo(1.36, 1.36, 0.16), 0xb9c3ce, [5.6, y, 0]);
+  ball(b, 0x5f9fd0, [5.6, 7, 0], [1.4, 1, 1.4]);
+  bake(b, 'barn');
+};
+const mill: Landmark = (root, x, w) => {
+  const m = group(root, x, 0, -18);
+  add(m, cylGeo(1.2, 1.9, 6.5), 0xfff3d6, [0, 3.25, 0]);
+  add(m, cylGeo(0.1, 1.6, 1.7), 0x3b8fd9, [0, 7.2, 0]);
+  add(m, boxGeo(1, 1.7, 0.3), 0x9a6a42, [0, 0.85, 1.75]);
+  add(m, boxGeo(0.8, 0.8, 0.3), 0x9adcf5, [0, 3.6, 1.45]);
+  bake(m, 'mill');
+  const fan = group(m, 0, 6, 1.6);
+  for (let k = 0; k < 4; k++) {
+    const blade = group(fan);
+    blade.rotation.z = (k * Math.PI) / 2;
+    add(blade, boxGeo(0.8, 3.4, 0.12, 0.05), k % 2 ? 0xffc928 : 0xe2452f, [0.2, 2, 0]);
+  }
+  ball(fan, 0x8a4b32, [0, 0, 0.1], 0.35);
+  w.spin.push(fan);
+};
+const rainbow: Landmark = root => {
+  const g = group(root, RIVER + 45, -3, -42);
+  [0xff6b6b, 0xffa94d, 0xffe066, 0x69db7c, 0x4dabf7, 0xb197fc].forEach((c, i) => {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(21 - i * 1.1, 0.56, 8, 48, Math.PI), mat(c));
+    g.add(m);
+  });
+};
+const cabin: Landmark = (root, x) => {
+  const g = group(root, x, 0, -14.5);
+  for (let i = 0; i < 7; i++) for (const z of [-2, 2]) add(g, cylGeo(0.27, 0.27, 6.4, 12), i % 2 ? 0xa8713f : 0xb98048, [0, 0.27 + i * 0.5, z], [1, 1, 1], [0, 0, Math.PI / 2]);
+  for (const s of [-1, 1]) {
+    add(g, boxGeo(0.4, 3.6, 4), 0xa8713f, [s * 2.7, 1.8, 0]);
+    add(g, boxGeo(7.4, 0.35, 3.6, 0.15), 0x2f8f5a, [0, 4.35, s * 1.35], [1, 1, 1], [s * 0.72, 0, 0]);
+  }
+  add(g, boxGeo(1.3, 2.3, 0.3), 0x6e4023, [0.2, 1.15, 2.3]);
+  ball(g, 0xffc62e, [0.6, 1.15, 2.5], 0.1);
+  for (const dx of [-1.8, 2]) { add(g, boxGeo(1.2, 1.1, 0.3), 0xffffff, [dx, 2, 2.3]); add(g, boxGeo(0.95, 0.85, 0.34), 0xffe28a, [dx, 2, 2.3]); }
+  add(g, boxGeo(0.9, 2.4, 0.9, 0.12), 0x9aa7b5, [-1.8, 5, -0.8]);
+  bake(g, 'cabin');
+};
+const giants: Landmark = (root, x) => { prop(root, 'mushroom', x, -13, 5.5); prop(root, 'mushroom', x + 4, -11, 3, 1); prop(root, 'mushroom', x - 3.6, -11.5, 2.4, 2); };
+const hut: Landmark = (root, x) => {
+  const g = group(root, x, 0, -14);
+  add(g, cylGeo(2.2, 2.2, 2.8), 0xe8c07a, [0, 1.4, 0]);
+  for (const y of [0.6, 1.6, 2.6]) add(g, cylGeo(2.26, 2.26, 0.16), 0xb98048, [0, y, 0]);
+  add(g, cylGeo(0.15, 3.3, 2.6), 0xd9a441, [0, 4, 0]);
+  add(g, cylGeo(0.1, 2, 1.7), 0xe8bb5a, [0, 5, 0]);
+  add(g, boxGeo(1.2, 2, 0.4, 0.15), 0x6e4023, [0, 1, 2.1]);
+  bake(g, 'hut');
+};
+const pyramid: Landmark = (root, x) => {
+  const g = group(root, x, 0, -19);
+  for (let i = 0; i < 5; i++) add(g, boxGeo(12 - i * 2.2, 1.5, 9 - i * 1.6, 0.2), i % 2 ? 0xd9c08a : 0xc9ad74, [0, 0.75 + i * 1.45, 0]);
+  for (let i = 0; i < 9; i++) add(g, boxGeo(2, 0.82, 0.7, 0.08), 0xe9d6a6, [0, 0.4 + i * 0.75, 4.9 - i * 0.44]);
+  add(g, boxGeo(2.4, 1.8, 1.6, 0.15), 0xc9ad74, [0, 8, 0]);
+  add(g, boxGeo(1, 1.2, 0.3), 0x4c9f52, [0, 7.8, 0.75]);
+  bake(g, 'pyramid');
+};
+const igloos: Landmark = (root, x) => { prop(root, 'igloo', x, -13, 1.3, 0.2); prop(root, 'igloo', x + 6.5, -16, 1, -0.3); prop(root, 'snowman', x - 4.5, -11, 1.3, 0.3); };
+const bigFir: Landmark = (root, x) => {
+  prop(root, 'firSnow', x, -13, 2.3);
+  const g = group(root, x, 0, -13);
+  for (let i = 0; i < 26; i++) { // гирлянда по спирали
+    const y = 1.8 + i * 0.235, r = 2.55 * (1 - (y - 1) / 8.2), a = i * 0.9;
+    ball(g, [0xe2452f, 0xffc62e, 0x3b93e0, 0xb57bee][i % 4], [Math.cos(a) * r, y, Math.sin(a) * r], 0.2);
+  }
+  add(g, cylGeo(0.7, 0.7, 0.25, 5), 0xffc62e, [0, 9, 0], [1, 1, 1], [Math.PI / 2, 0.3, 0]);
+  bake(g, 'garland');
+};
+const lighthouse: Landmark = (root, x, w) => {
+  const g = group(root, x, 0, -17);
+  ball(g, 0x9aa7b5, [0, 0, 0], [4, 1.3, 3]);
+  for (let i = 0; i < 5; i++) add(g, cylGeo(1.55 - i * 0.17, 1.72 - i * 0.17, 1.7), i % 2 ? 0xffffff : 0xe8402f, [0, 1.8 + i * 1.7, 0]);
+  add(g, cylGeo(1.25, 1.25, 0.25), 0x2f3b55, [0, 9.6, 0]);
+  add(g, cylGeo(0.7, 0.7, 1.2), 0xffe98a, [0, 10.3, 0]);
+  add(g, cylGeo(0.1, 1.05, 0.9), 0xe8402f, [0, 11.3, 0]);
+  bake(g, 'lighthouse');
+  const beam = group(g, 0, 10.3, 0);
+  for (const s of [-1, 1]) {
+    const m = new THREE.Mesh(cylGeo(0.4, 1.3, 7), beamMat);
+    m.rotation.z = (s * Math.PI) / 2;
+    m.position.x = s * 4;
+    beam.add(m);
+  }
+  w.turn.push(beam);
+};
+const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.35, depthWrite: false });
+const castles: Landmark = (root, x) => { prop(root, 'castle', x, -11.5, 2.2, 0.2); prop(root, 'umbrella', x + 6, -10.5, 1.4); prop(root, 'umbrella', x - 5.5, -11, 1.3, 1); };
+const LANDMARKS: Record<RouteId, [number, Landmark][]> = {
+  farm: [[70, barn], [150, mill], [250, rainbow], [290, barn], [355, mill]],
+  forest: [[75, cabin], [150, giants], [285, cabin], [352, giants]],
+  jungle: [[72, hut], [80, hut], [150, pyramid], [285, hut], [350, pyramid]],
+  north: [[72, igloos], [150, bigFir], [285, igloos], [352, bigFir]],
+  sea: [[72, castles], [150, lighthouse], [285, castles], [352, lighthouse]],
+};
 
 export interface World {
-  clouds: THREE.Group[]; signal: { red: THREE.Mesh; green: THREE.Mesh }; mills: THREE.Object3D[];
-  sun: THREE.DirectionalLight;
+  root: THREE.Group;
+  clouds: THREE.Object3D[]; signal: { red: THREE.Mesh; green: THREE.Mesh };
+  spin: THREE.Object3D[]; turn: THREE.Object3D[]; bob: THREE.Object3D[];
+  snow?: THREE.Points;
 }
 
-export function buildWorld(scene: THREE.Scene, stationB: number, signalX: number): World {
-  const SKY = 0xa9e2fa;
-  scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, 60, 190);
+export function setupLight(scene: THREE.Scene) {
+  scene.fog = new THREE.Fog(0xffffff, 60, 190);
+  scene.background = new THREE.Color();
   scene.add(new THREE.HemisphereLight(0xffffff, 0xb6d98a, 2.0));
   const sun = new THREE.DirectionalLight(0xfff2d0, 2.2);
   sun.castShadow = true;
@@ -83,102 +229,103 @@ export function buildWorld(scene: THREE.Scene, stationB: number, signalX: number
   Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 20, bottom: -20, near: 1, far: 80 });
   sun.shadow.normalBias = 0.05;
   scene.add(sun, sun.target);
+  return sun;
+}
+export function disposeWorld(w: World) {
+  w.root.removeFromParent();
+  w.root.traverse(o => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
+  w.snow?.geometry.dispose();
+}
 
-  const r = rng(7), between = (a: number, b: number) => a + r() * (b - a);
+export function buildWorld(scene: THREE.Scene, id: RouteId): World {
+  const R = ROUTES[id], root = group(scene);
+  const w: World = { root, clouds: [], signal: null!, spin: [], turn: [], bob: [] };
+  (scene.background as THREE.Color).set(R.sky);
+  scene.fog!.color.set(R.sky);
+
+  const r = rng(7), between = (a: number, b: number) => a + r() * (b - a), any = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
   const cx = (X0 + X1) / 2, len = X1 - X0;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(len + 500, 600), mat(0x86cf5a));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(cx, 0, 0);
-  ground.receiveShadow = true;
-  scene.add(ground);
+  const flat = (width: number, depth: number, color: number, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat(color));
+    m.scale.set(width, depth, 1);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, y, z);
+    m.receiveShadow = true;
+    root.add(m);
+  };
+  flat(len + 500, 600, R.ground, cx, 0, 0);
+  const sea = id === 'sea';
+  if (sea) {
+    flat(len + 500, 0.9, 0xffffff, cx, 0.05, -20.4);
+    flat(len + 500, 280, R.water, cx, 0.04, -160.5);
+  }
+  // Река и мост
+  flat(16.4, sea ? 100 : 160, 0xffffff, RIVER, 0.02, sea ? 29.5 : 20);
+  flat(15, sea ? 100 : 160, R.water, RIVER, 0.03, sea ? 29.5 : 20);
+  bridge(root, `bridge`);
 
   // Рельсы и шпалы
   const ties: Item[] = [], rails: Item[] = [], bed: Item[] = [];
   for (let x = X0; x < X1; x += 1) {
     const z = trackZ(x), ry = trackYaw(x);
-    ties.push({ x, y: 0.09, z, sx: 1, sy: 1, sz: 1, ry });
-    bed.push({ x, y: 0.02, z, sx: 1, sy: 1, sz: 1, ry });
-    for (const s of [-0.78, 0.78]) rails.push({ x: x + Math.sin(ry) * s, y: 0.17, z: z + Math.cos(ry) * s, sx: 1, sy: 1, sz: 1, ry });
+    ties.push({ x, y: 0.13, z, ry });
+    if (Math.abs(x - RIVER) > 10) bed.push({ x, y: 0.05, z, ry });
+    for (const s of [-0.82, 0.82]) rails.push({ x: x + Math.sin(ry) * s, y: 0.21, z: z + Math.cos(ry) * s, ry });
   }
-  instances(scene, plainBoxGeo(1.2, 0.08, 3), 0xd9c39a, bed, false);
-  instances(scene, plainBoxGeo(0.4, 0.12, 2.3), 0x9a6a42, ties, false);
-  instances(scene, plainBoxGeo(1.08, 0.1, 0.12), 0x8b97a3, rails, false);
+  instances(root, plainBoxGeo(1.2, 0.08, 3), mat(R.bed), bed, false);
+  instances(root, plainBoxGeo(0.4, 0.12, 2.3), mat(0x9a6a42), ties, false);
+  instances(root, plainBoxGeo(1.08, 0.1, 0.12), mat(0x8b97a3), rails, false);
 
-  // Холмы, деревья, кусты, цветы, стога
-  const hills: Item[] = [], trunks: Item[] = [], crowns: Item[] = [], bushes: Item[] = [], flowers: Item[] = [], stems: Item[] = [], hay: Item[] = [], fence: Item[] = [], bars: Item[] = [];
-  const nearStation = (x: number) => Math.abs(x) < 19 || Math.abs(x - stationB) < 19;
-  for (let x = X0 - 60; x < X1 + 60; x += 16)
-    hills.push({ x: x + between(-6, 6), y: -4, z: between(-75, -48), sx: between(16, 28), sy: between(9, 17), sz: 15, c: [0x74c04c, 0x8fd365, 0x66b446][Math.floor(r() * 3)] });
-  for (let x = X0; x < X1; x += 3.2) {
-    const z = between(-34, -10), s = between(0.8, 1.5);
-    if (nearStation(x) && z > -14) continue;
-    trunks.push({ x, y: 0.9 * s, z, sx: s, sy: s, sz: s });
-    const c = [0x4aa546, 0x5cb850, 0x3f9650, 0xf08fb0][Math.floor(r() * 3.35)];
-    crowns.push({ x, y: 2.7 * s, z, sx: 1.4 * s, sy: 1.5 * s, sz: 1.4 * s, c });
-    crowns.push({ x: x + 0.8 * s, y: 2.1 * s, z: z + 0.3, sx: 0.9 * s, sy: 0.9 * s, sz: 0.9 * s, c });
-  }
-  for (let i = 0; i < 520; i++) {
-    const x = between(X0, X1), side = r() < 0.6 ? 1 : -1;
-    if (nearStation(x)) continue;
-    const z = trackZ(x) + side * between(3.2, side > 0 ? 13 : 7);
-    flowers.push({ x, y: 0.42, z, sx: 0.2, sy: 0.14, sz: 0.2, c: [0xff6f91, 0xffd23f, 0xffffff, 0xb57bee, 0xff8a3d][Math.floor(r() * 5)] });
-    stems.push({ x, y: 0.2, z, sx: 1, sy: 1, sz: 1 });
-  }
-  for (let i = 0; i < 60; i++) {
-    const x = between(X0, X1);
-    if (!nearStation(x)) bushes.push({ x, y: 0.3, z: trackZ(x) - between(4.5, 9), sx: between(0.6, 1.1), sy: 0.6, sz: 0.7, c: r() < 0.5 ? 0x57b04a : 0x6cc257 });
-  }
-  for (let x = 40; x < LENGTH - 40; x += between(22, 40)) hay.push({ x, y: 0.8, z: -between(9, 14), sx: 1, sy: 1, sz: 1, ry: between(0, 3) });
-  for (let x = 30; x < LENGTH - 45; x += 2) {
-    if (Math.floor(x / 40) % 2) continue;
-    fence.push({ x, y: 0.5, z: -8.2, sx: 1, sy: 1, sz: 1 });
-    for (const y of [0.4, 0.8]) bars.push({ x: x + 1, y, z: -8.2, sx: 1, sy: 1, sz: 1 });
-  }
-  instances(scene, ballGeo(), 0xfffffe, hills, false);
-  instances(scene, cylGeo(0.2, 0.28, 1.8, 10), 0x94633c, trunks);
-  instances(scene, lowBallGeo(), 0xfffffe, crowns);
-  instances(scene, lowBallGeo(), 0xfffffe, bushes);
-  instances(scene, tinyBallGeo(), 0xfffffe, flowers, false);
-  instances(scene, cylGeo(0.03, 0.03, 0.4, 5), 0x4f9e3c, stems, false);
-  instances(scene, boxGeo(1.8, 1.6, 1.5, 0.3), 0xf0c64a, hay);
-  instances(scene, plainBoxGeo(0.2, 1.1, 0.2), 0xffffff, fence);
-  instances(scene, plainBoxGeo(2, 0.14, 0.08), 0xffffff, bars);
+  // Пейзаж
+  const nearStation = (x: number) => Math.abs(x) < 19 || Math.abs(x - LENGTH) < 19;
+  const inRiver = (x: number, pad = 9.5) => Math.abs(x - RIVER) < pad;
+  const nearLandmark = (x: number) => LANDMARKS[id].some(([lx]) => Math.abs(lx - x) < 8);
+  const byProp = new Map<PropId, Item[]>();
+  const put = (p: PropId, it: Item) => { if (!byProp.has(p)) byProp.set(p, []); byProp.get(p)!.push(it); };
 
-  // Амбары, мельницы, пруды
-  const mills: THREE.Object3D[] = [];
-  [70, 150, 235, 310, 370].forEach((x, i) => {
-    if (i % 2 === 0) {
-      const b = group(scene, x, 0, -17);
-      add(b, boxGeo(7, 4.4, 5), 0xd9482f, [0, 2.2, 0]);
-      add(b, cylGeo(3.1, 3.1, 7.4, 6), 0x8a4b32, [0, 4.4, 0], [0.6, 1, 1], [0, 0, Math.PI / 2]);
-      add(b, boxGeo(2.4, 2.8, 0.1), 0xffffff, [0, 1.4, 2.52]);
-      add(b, boxGeo(2, 2.5, 0.1), 0xa8341f, [0, 1.3, 2.58]);
-      ball(b, 0xfff3d6, [0, 4.2, 2.4], [0.6, 0.6, 0.2]);
-      add(b, cylGeo(1.3, 1.3, 7), 0xdfe5ea, [5.4, 3.5, 0]);
-      ball(b, 0x5f9fd0, [5.4, 7, 0], [1.35, 0.9, 1.35]);
-      bake(b, 'barn');
-    } else {
-      const m = group(scene, x, 0, -18);
-      add(m, cylGeo(1.2, 1.9, 6.5), 0xfff3d6, [0, 3.25, 0]);
-      add(m, cylGeo(0.1, 1.5, 1.6), 0x3b8fd9, [0, 7.2, 0]);
-      const fan = group(m, 0, 6, 1.6);
-      for (let k = 0; k < 4; k++) {
-        const blade = group(fan);
-        blade.rotation.z = (k * Math.PI) / 2;
-        add(blade, boxGeo(0.8, 3.4, 0.1), k % 2 ? 0xffc928 : 0xe2452f, [0.2, 2, 0]);
-      }
-      ball(fan, 0x8a4b32, [0, 0, 0.1], 0.35);
-      bake(m, 'mill');
-      mills.push(fan);
-      add(scene, cylGeo(1, 1, 0.06, 40), 0x6cc5ec, [x + 18, 0.03, -13], [6, 1, 2.8]).castShadow = false;
+  const hills: Item[] = [];
+  for (let x = X0 - 60; x < X1 + 60; x += sea ? 55 : 16)
+    hills.push({ x: x + between(-6, 6), y: -4, z: between(-75, -48) - (sea ? 25 : 0), s: [between(16, 28), between(9, 17) * (sea ? 0.8 : 1), 15], c: any(R.hills) });
+  instances(root, ballGeo(), mat(0xfffffe), hills, false);
+
+  for (let x = X0; x < X1; x += R.treeStep) {
+    const z = between(...R.treeZ), px = x + between(-1, 1);
+    if ((nearStation(px) && z > -14) || inRiver(px) || (nearLandmark(px) && z > -24)) continue;
+    put(any(R.trees), { x: px, z, s: between(0.85, 1.5), ry: between(0, 6.3) });
+  }
+  for (const k of R.small) for (let i = 0; i < k.count; i++) {
+    const x = between(X0, X1), front = r() < 0.65;
+    if (nearStation(x) || inRiver(x)) continue;
+    put(k.id, { x, z: trackZ(x) + (front ? between(3.3, 14) : -between(3, 7)), s: (k.size ?? 1) * between(0.7, 1.25), ry: between(0, 6.3), c: k.tints && any(k.tints) });
+  }
+  for (let x = 24; x < LENGTH - 24; x += between(4, 9)) {
+    if (inRiver(x) || Math.abs(x - SIGNAL_X) < 4) continue;
+    const p = any(R.low), tall = p === 'umbrella' || p === 'snowman' || p === 'castle';
+    put(p, { x, z: trackZ(x) - between(tall ? 6.5 : 4.8, 9), s: between(0.8, 1.2), ry: between(-0.5, 0.5) });
+  }
+  const NO_SHADOW: PropId[] = ['flower', 'starfish', 'shell', 'fern'];
+  for (const [p, items] of byProp) instances(root, propGeo(p), propMat, items, !NO_SHADOW.includes(p));
+
+  if (id === 'farm') {
+    const posts: Item[] = [], bars: Item[] = [];
+    for (let x = 30; x < LENGTH - 45; x += 2) {
+      if (Math.floor(x / 40) % 2 || inRiver(x, 12)) continue;
+      posts.push({ x, y: 0.5, z: -9.6 });
+      for (const y of [0.4, 0.8]) bars.push({ x: x + 1, y, z: -9.6 });
     }
-  });
-
-  station(scene, 0, 0xe2452f);
-  station(scene, stationB, 0x3b8fd9);
+    instances(root, plainBoxGeo(0.2, 1.1, 0.2), mat(0xffffff), posts);
+    instances(root, plainBoxGeo(2, 0.14, 0.08), mat(0xffffff), bars);
+  }
+  if (sea) for (let x = -20; x < LENGTH + 40; x += 34) {
+    const b = prop(root, 'boat', x + between(-8, 8), between(-42, -27), between(1.3, 1.9), between(-0.4, 0.4));
+    w.bob.push(b);
+  }
+  for (const [x, make] of LANDMARKS[id]) make(root, x, w);
+  station(root, 0, R.roofs[0], `stationA-${id}`);
+  station(root, LENGTH, R.roofs[1], `stationB-${id}`);
 
   // Семафор: зелёный загорится, когда все найдены
-  const sg = group(scene, signalX, 0, -2.6);
+  const sg = group(root, SIGNAL_X, 0, -2.6);
   add(sg, cylGeo(0.12, 0.16, 4.6), 0xf4f4f4, [0, 2.3, 0]);
   add(sg, boxGeo(0.95, 2, 0.6, 0.2), 0x2f3b4c, [0, 5, 0]);
   const lamp = (y: number, color: number) => {
@@ -188,18 +335,50 @@ export function buildWorld(scene: THREE.Scene, stationB: number, signalX: number
     sg.add(m);
     return m;
   };
-  const signal = { red: lamp(5.45, 0xff3b30), green: lamp(4.55, 0x37e05a) };
+  w.signal = { red: lamp(5.45, 0xff3b30), green: lamp(4.55, 0x37e05a) };
 
-  const clouds: THREE.Group[] = [];
   for (let x = X0; x < X1 + 40; x += 17) {
-    const c = group(scene, x, between(8.5, 12), between(-30, -22));
-    for (const [dx, dy, s] of [[0, 0, 1.6], [-1.7, -0.3, 1.1], [1.7, -0.3, 1.2], [0.6, 0.7, 1.1]]) {
-      const m = ball(c, 0xffffff, [dx, dy, 0], [s * 1.2, s * 0.85, s]);
-      m.castShadow = m.receiveShadow = false;
-    }
-    bake(c, 'cloud');
-    c.children.forEach(m => { m.receiveShadow = false; });
-    clouds.push(c);
+    const c = prop(root, 'cloud', x, between(-32, -24), between(0.8, 1.15));
+    c.position.y = between(9.5, 13);
+    c.material = cloudMat;
+    c.castShadow = c.receiveShadow = false;
+    w.clouds.push(c);
   }
-  return { clouds, signal, mills, sun };
+  if (id === 'north') {
+    const p = new Float32Array(700 * 3);
+    for (let i = 0; i < p.length; i += 3) { p[i] = between(-35, 35); p[i + 1] = between(0, 22); p[i + 2] = between(-30, 16); }
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(p, 3));
+    w.snow = new THREE.Points(g, snowMat);
+    w.snow.frustumCulled = false;
+    root.add(w.snow);
+  }
+  return w;
+}
+// Облака подсвечены изнутри, иначе снизу они зеленеют от травы
+const cloudMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xb8bcc4, emissive: 0x9aa4b4 });
+function flake() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.arc(16, 16, 14, 0, 7);
+  g.fill();
+  return new THREE.CanvasTexture(c);
+}
+const snowMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.2, map: flake(), alphaTest: 0.4 });
+
+export function updateWorld(w: World, time: number, dt: number, mid: number) {
+  for (const m of w.spin) m.rotation.z -= dt * 0.8;
+  for (const m of w.turn) m.rotation.y += dt * 0.9;
+  w.bob.forEach((b, i) => { b.position.y = Math.sin(time * 1.4 + i) * 0.18; b.rotation.z = Math.sin(time * 1.1 + i * 2) * 0.06; });
+  if (w.snow) {
+    w.snow.position.x = mid;
+    const a = w.snow.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < a.count; i++) {
+      const y = a.getY(i) - dt * (1.6 + (i % 5) * 0.25);
+      a.setY(i, y < 0 ? 22 : y);
+      a.setX(i, a.getX(i) + Math.sin(time + i) * dt * 0.4);
+    }
+    a.needsUpdate = true;
+  }
 }

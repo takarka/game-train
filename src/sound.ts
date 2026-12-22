@@ -137,6 +137,16 @@ function noise(at: number, dur: number, vol: number, f: NonNullable<Tone['filter
   s.start(t0, Math.random() * 0.4, dur);
 }
 
+/** Рычание: низкий тон с дрожью и шумом */
+function growl(f: number, dur: number, rate: number, top = 700, at = 0) {
+  tone({ at, dur, type: 'sawtooth', vol: 0.55, freq: [[0, f * 0.8], [0.3, f * 1.25], [1, f * 0.7]], filter: ['lowpass', top, top * 0.5, 3], tremolo: rate });
+  noise(at, dur, 0.18, ['bandpass', top, top * 0.5, 1]);
+  return dur;
+}
+/** Голос с одной «формантой» */
+const voice = (at: number, dur: number, freq: Tone['freq'], formant: number, vol: number, vibrato?: [number, number]) =>
+  tone({ at, dur, type: 'sawtooth', vol, freq, filter: ['bandpass', formant, formant * 0.85, 1.8], vibrato });
+
 const synthAnimal: Record<AnimalId, () => number> = {
   cow() {
     tone({ dur: 1.4, type: 'sawtooth', vol: 0.55, freq: [[0, 125], [0.25, 165], [0.7, 155], [1, 105]], filter: ['lowpass', 260, 900, 4], vibrato: [5, 3] });
@@ -169,6 +179,26 @@ const synthAnimal: Record<AnimalId, () => number> = {
     n(0.74, 0.8, [[0, 820], [0.3, 900], [1, 480]]);
     return 1.55;
   },
+  bear: () => growl(95, 1.1, 24),
+  polarbear: () => growl(78, 1.3, 20),
+  lion: () => growl(120, 1.5, 30, 1100),
+  walrus() { for (const at of [0, 0.4]) growl(140, 0.32, 34, 700, at); return 0.75; },
+  fox() { for (const at of [0, 0.28, 0.5]) voice(at, 0.15, [[0, 700], [0.3, 1050], [1, 620]], 1500, 0.45); return 0.7; },
+  hare() { for (let i = 0; i < 5; i++) noise(i * 0.13, 0.07, 0.4, ['bandpass', 2600, 1800, 2]); tone({ at: 0.75, dur: 0.16, vol: 0.25, freq: [[0, 1250], [0.5, 1650], [1, 1400]] }); return 0.95; },
+  hedgehog() { for (const at of [0, 0.2, 0.4, 0.75, 0.95]) noise(at, 0.14, 0.5, ['bandpass', 900, 2100, 3]); return 1.15; },
+  owl() { for (const [at, dur] of [[0, 0.3], [0.45, 0.65]]) tone({ at, dur, vol: 0.45, freq: [[0, 340], [0.3, 400], [1, 330]], vibrato: [6, 5] }); return 1.15; },
+  elephant() { voice(0, 1.1, [[0, 330], [0.2, 640], [0.6, 760], [1, 420]], 1500, 0.5, [28, 35]); return 1.1; },
+  monkey() { for (const [at, f] of [[0, 420], [0.2, 480], [0.4, 700], [0.58, 820], [0.76, 700]]) voice(at, 0.14, [[0, f], [0.5, f * 1.35], [1, f]], f * 2, 0.45); return 0.95; },
+  parrot() { for (const at of [0, 0.42]) voice(at, 0.32, [[0, 900], [0.3, 1500], [1, 800]], 2300, 0.45, [45, 130]); return 0.8; },
+  frog() { for (const at of [0, 0.5]) tone({ at, dur: 0.36, type: 'sawtooth', vol: 0.55, freq: [[0, 170], [0.5, 210], [1, 290]], filter: ['bandpass', 600, 1300, 3], tremolo: 32 }); return 0.9; },
+  penguin() { for (const [at, dur] of [[0, 0.22], [0.3, 0.5]]) voice(at, dur, [[0, 300], [0.4, 420], [1, 340]], 1000, 0.5, [18, 25]); return 0.85; },
+  wolf() { tone({ dur: 1.7, type: 'triangle', vol: 0.5, freq: [[0, 260], [0.3, 520], [0.7, 540], [1, 330]], vibrato: [5, 7] }); return 1.7; },
+  reindeer() { growl(170, 0.35, 30, 800); for (let i = 0; i < 7; i++) tone({ at: 0.4 + i * 0.11, dur: 0.14, type: 'triangle', vol: 0.14, freq: [[0, i % 2 ? 2350 : 2790]] }); return 1.25; },
+  dolphin() { for (let i = 0; i < 9; i++) noise(i * 0.045, 0.025, 0.5, ['bandpass', 3200, 2800, 4]); tone({ at: 0.45, dur: 0.6, vol: 0.28, freq: [[0, 1100], [0.4, 2300], [0.7, 1700], [1, 2500]] }); return 1.05; },
+  whale() { tone({ dur: 1.9, vol: 0.5, freq: [[0, 190], [0.35, 420], [0.6, 300], [1, 150]], vibrato: [4, 9] }); tone({ dur: 1.9, type: 'triangle', vol: 0.12, freq: [[0, 380], [0.35, 840], [0.6, 600], [1, 300]] }); return 1.9; },
+  octopus() { for (let i = 0; i < 8; i++) tone({ at: i * 0.12 + (i % 3) * 0.02, dur: 0.1, vol: 0.35, freq: [[0, 260 + (i * 97) % 240], [1, 700 + (i * 131) % 400]] }); return 1.05; },
+  crab() { for (const at of [0, 0.13, 0.4, 0.53, 0.66]) { noise(at, 0.035, 0.7, ['bandpass', 2100, 1500, 5]); tone({ at, dur: 0.04, type: 'square', vol: 0.12, freq: [[0, 900], [1, 500]] }); } return 0.8; },
+  seagull() { for (const at of [0, 0.42, 0.72]) voice(at, at ? 0.24 : 0.36, [[0, 900], [0.25, 1450], [1, 820]], 2000, 0.42, [12, 30]); return 1.05; },
 };
 
 /** Голос животного. Возвращает длительность, чтобы диктор не говорил поверх. */
@@ -196,15 +226,17 @@ export function fanfare() {
 const N: Record<string, number> = { c: 262, d: 294, e: 330, f: 349, g: 392, a: 440, b: 494, C: 523 };
 const melody = 'c-e-g-e-f-a-g---e-g-C-g-a-f-e---d-f-a-f-e-g-C---b-a-g-f-e-d-c---';
 const bass = 'cccccccgccccffccddggccccggggcccc';
-let nextNote = 0, step = 0;
+let nextNote = 0, step = 0, key = 1;
+/** У каждого маршрута своя высота мелодии. */
+export const setMusicKey = (k: number) => { key = k; };
 function scheduleMusic() {
   if (!ctx || ctx.state !== 'running') return;
   if (nextNote < ctx.currentTime) nextNote = ctx.currentTime + 0.05;
   while (nextNote < ctx.currentTime + 0.25) {
     const at = nextNote - ctx.currentTime, m = melody[step % melody.length];
-    if (m !== '-') tone({ at, dur: 0.24, type: 'triangle', vol: 0.13, freq: [[0, N[m]]], out: musicBus });
+    if (m !== '-') tone({ at, dur: 0.24, type: 'triangle', vol: 0.13, freq: [[0, N[m] * key]], out: musicBus });
     if (step % 2 === 0) {
-      const root = N[bass[(step / 2) % bass.length]] / 2;
+      const root = (N[bass[(step / 2) % bass.length]] / 2) * key;
       tone({ at, dur: 0.16, vol: 0.16, freq: [[0, step % 4 ? root * 1.5 : root]], out: musicBus });
     }
     nextNote += 0.17;

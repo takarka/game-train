@@ -1,6 +1,10 @@
 {
   "voice": {
-    "start": "Поехали! Давай узнаем, кто спрятался в вагонах!",
+    "go-farm": "Поехали на ферму! Кто спрятался в вагонах?",
+    "go-forest": "Поехали в лес! Кто спрятался в вагонах?",
+    "go-jungle": "Поехали в джунгли! Кто спрятался в вагонах?",
+    "go-north": "Поехали на север, там снег! Кто спрятался в вагонах?",
+    "go-sea": "Поехали к морю! Кто спрятался в вагонах?",
     "who1": "Ой! Кто это там? Нажми ещё раз!",
     "who2": "Интересно, кто же это?",
     "who3": "Угадай, кто прячется!",
@@ -12,14 +16,133 @@
     "hint": "Кто-то ещё прячется. Послушай!",
     "all": "Ура! Все нашлись!",
     "finish": "Приехали! Молодец!",
-    "again": "Поедем ещё?"
+    "again": "Поедем ещё?",
+    "bear": "Это мишка!",
+    "fox": "Это лисичка!",
+    "hare": "Это зайчик!",
+    "hedgehog": "Это ёжик!",
+    "owl": "Это сова!",
+    "lion": "Это лев!",
+    "elephant": "Это слон!",
+    "monkey": "Это обезьянка!",
+    "parrot": "Это попугай!",
+    "frog": "Это лягушка!",
+    "penguin": "Это пингвин!",
+    "polarbear": "Это белый медведь!",
+    "walrus": "Это морж!",
+    "wolf": "Это волк!",
+    "reindeer": "Это олень!",
+    "dolphin": "Это дельфин!",
+    "whale": "Это кит!",
+    "octopus": "Это осьминог!",
+    "crab": "Это краб!",
+    "seagull": "Это чайка!",
+    "route-done": "Ура! Все собраны! Поедем в новое место!"
   },
   "sfx": {
-    "cow": { "seconds": 2, "prompt": "Single friendly cow moo, cartoon style for toddlers, clean, no background" },
-    "pig": { "seconds": 1.5, "prompt": "Cute little pig oinking twice, cartoon style for toddlers, clean, no background" },
-    "sheep": { "seconds": 1.5, "prompt": "Single cute sheep baa, cartoon style for toddlers, clean, no background" },
-    "dog": { "seconds": 1.2, "prompt": "Small friendly puppy barking twice, happy, clean, no background" },
-    "rooster": { "seconds": 2.5, "prompt": "Cheerful rooster crowing cock-a-doodle-doo once, cartoon style, clean, no background" },
-    "whistle": { "seconds": 1.5, "prompt": "Toy steam train whistle, two short friendly toots, soft, clean, no background" }
+    "cow": {
+      "seconds": 2,
+      "prompt": "Single friendly cow moo, cartoon style for toddlers, clean, no background"
+    },
+    "pig": {
+      "seconds": 1.5,
+      "prompt": "Cute little pig oinking twice, cartoon style for toddlers, clean, no background"
+    },
+    "sheep": {
+      "seconds": 1.5,
+      "prompt": "Single cute sheep baa, cartoon style for toddlers, clean, no background"
+    },
+    "dog": {
+      "seconds": 1.2,
+      "prompt": "Small friendly puppy barking twice, happy, clean, no background"
+    },
+    "rooster": {
+      "seconds": 2.5,
+      "prompt": "Cheerful rooster crowing cock-a-doodle-doo once, cartoon style, clean, no background"
+    },
+    "whistle": {
+      "seconds": 1.5,
+      "prompt": "Toy steam train whistle, two short friendly toots, soft, clean, no background"
+    },
+    "bear": {
+      "seconds": 2,
+      "prompt": "Friendly bear growl, soft and funny, cartoon style for toddlers, clean, no background"
+    },
+    "fox": {
+      "seconds": 2,
+      "prompt": "Cute fox yip twice, cartoon style for toddlers, clean, no background"
+    },
+    "hare": {
+      "seconds": 2,
+      "prompt": "Bunny nibbling a carrot and tiny squeak, cartoon style for toddlers, clean, no background"
+    },
+    "hedgehog": {
+      "seconds": 2,
+      "prompt": "Hedgehog sniffing and snuffling, cartoon style for toddlers, clean, no background"
+    },
+    "owl": {
+      "seconds": 2,
+      "prompt": "Owl hooting hoo-hoo, cartoon style for toddlers, clean, no background"
+    },
+    "lion": {
+      "seconds": 2,
+      "prompt": "Friendly lion roar, not scary, cartoon style for toddlers, clean, no background"
+    },
+    "elephant": {
+      "seconds": 2,
+      "prompt": "Baby elephant trumpet, cartoon style for toddlers, clean, no background"
+    },
+    "monkey": {
+      "seconds": 2,
+      "prompt": "Monkey oo-oo-aa-aa, cartoon style for toddlers, clean, no background"
+    },
+    "parrot": {
+      "seconds": 2,
+      "prompt": "Parrot squawk twice, cartoon style for toddlers, clean, no background"
+    },
+    "frog": {
+      "seconds": 2,
+      "prompt": "Frog ribbit twice, cartoon style for toddlers, clean, no background"
+    },
+    "penguin": {
+      "seconds": 2,
+      "prompt": "Penguin honk, cartoon style for toddlers, clean, no background"
+    },
+    "polarbear": {
+      "seconds": 2,
+      "prompt": "Deep friendly bear grumble, cartoon style for toddlers, clean, no background"
+    },
+    "walrus": {
+      "seconds": 2,
+      "prompt": "Walrus grunting bark, cartoon style for toddlers, clean, no background"
+    },
+    "wolf": {
+      "seconds": 2,
+      "prompt": "Gentle wolf howl awoo, cartoon style for toddlers, clean, no background"
+    },
+    "reindeer": {
+      "seconds": 2,
+      "prompt": "Reindeer grunt with sleigh bells, cartoon style for toddlers, clean, no background"
+    },
+    "dolphin": {
+      "seconds": 2,
+      "prompt": "Dolphin clicks and whistle, cartoon style for toddlers, clean, no background"
+    },
+    "whale": {
+      "seconds": 2,
+      "prompt": "Whale song, cartoon style for toddlers, clean, no background"
+    },
+    "octopus": {
+      "seconds": 2,
+      "prompt": "Underwater bubbles, playful, cartoon style for toddlers, clean, no background"
+    },
+    "crab": {
+      "seconds": 2,
+      "prompt": "Crab claws snapping clicks, cartoon style for toddlers, clean, no background"
+    },
+    "seagull": {
+      "seconds": 2,
+      "prompt": "Seagull cry, cartoon style for toddlers, clean, no background"
+    }
   }
 }

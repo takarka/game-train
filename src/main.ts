@@ -1,10 +1,12 @@
 import * as THREE from 'three';
-import { ANIMALS, blink, initAnimals, makeAnimal, portraits, type AnimalId } from './animals';
-import { add, after, ballGeo, boxGeo, cylGeo, easeOutBack, tween, updateTweens } from './kit';
+import { isAnimal, portrait, type AnimalId } from './animals';
+import { add, after, ballGeo, boxGeo, clearTweens, cylGeo, easeOutBack, tween, updateTweens } from './kit';
+import { blink, initModels } from './models';
+import { ROUTE_IDS, ROUTES, type RouteId } from './routes';
 import * as sound from './sound';
 import { read, write } from './storage';
 import { HAY_TOP, HIDE_Z, makeLoco, makeWagon, WAGON_GAP, type Car, type Wagon } from './train';
-import { buildWorld, LENGTH, trackYaw, trackZ } from './world';
+import { buildWorld, disposeWorld, LENGTH, setupLight, SIGNAL_X, trackYaw, trackZ, updateWorld, type World } from './world';
 
 const BASE_SPEED = 4.6, BRAKE = 3;
 const PLATFORM_Y = 0.5;
@@ -14,20 +16,25 @@ const GUESS_PAUSE = 0.7;       // защита от случайного дво�
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-initAnimals(renderer);
-const pics = portraits(renderer);
+initModels(renderer);
 renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 0.5, 400);
-const signalX = LENGTH - 42;
-const world = buildWorld(scene, LENGTH, signalX);
+const sun = setupLight(scene);
+let world: World;
 
 // ---------- Сохранение ----------
-function load(): { trips: number; album: AnimalId[] } {
+interface Save { route: RouteId; trips: Partial<Record<RouteId, number>>; album: AnimalId[] }
+function load(): Save {
+  const out: Save = { route: 'farm', trips: {}, album: [] };
   try {
-    const s = JSON.parse(read('train.save') ?? '');
-    return { trips: Number(s.trips) || 0, album: ANIMALS.filter(a => s.album?.includes(a)) };
-  } catch { return { trips: 0, album: [] }; }
+    const s = JSON.parse(read('train.save') ?? 'null');
+    if (Array.isArray(s?.album)) out.album = s.album.filter(isAnimal);
+    if (typeof s?.trips === 'number') out.trips.farm = s.trips; // первая версия игры знала только ферму
+    else for (const id of ROUTE_IDS) if (Number(s?.trips?.[id]) > 0) out.trips[id] = Number(s.trips[id]);
+    if (ROUTE_IDS.includes(s?.route)) out.route = s.route;
+  } catch { /* повреждённое сохранение: начинаем заново */ }
+  return out;
 }
 const save = load();
 const store = () => write('train.save', JSON.stringify(save));
@@ -38,8 +45,10 @@ let time = 0, s = 0, v = 0, lastTouch = 0, chugDist = 0, smokeIn = 0;
 const loco = makeLoco();
 scene.add(loco.root);
 let wagons: Wagon[] = [];
+let shownRoute: RouteId | null = null;
 let passengers: THREE.Object3D[] = [];
 const cars = (): Car[] => [loco, ...wagons];
+const complete = (r: RouteId) => ROUTES[r].animals.every(a => save.album.includes(a));
 const trainLen = () => 4 + (wagons.length - 1) * WAGON_GAP;
 const allFound = () => wagons.every(w => w.state === 'found');
 
@@ -49,15 +58,26 @@ const shuffle = <T,>(a: T[]) => {
 };
 
 function newTrip() {
+  clearTweens();
+  loco.tilt.scale.setScalar(1);
+  loco.tilt.position.y = 0;
+  arrowOn = null;
   for (const w of wagons) scene.remove(w.root);
   for (const p of passengers) scene.remove(p);
   passengers = [];
-  // 3 → 4 → 5 вагонов; с четвёртой поездки звери прячутся глубже
-  const count = Math.min(ANIMALS.length, 3 + save.trips);
-  const fresh = shuffle(ANIMALS.filter(a => !save.album.includes(a)));
-  const known = shuffle(ANIMALS.filter(a => save.album.includes(a)));
+  const route = ROUTES[save.route], trips = save.trips[save.route] ?? 0;
+  if (shownRoute !== save.route) {
+    if (world) disposeWorld(world);
+    world = buildWorld(scene, save.route);
+    shownRoute = save.route;
+    sound.setMusicKey(route.music);
+  }
+  // 3 → 4 → 5 вагонов; с четвёртой поездки по маршруту звери прячутся глубже
+  const count = Math.min(route.animals.length, 3 + trips);
+  const fresh = shuffle(route.animals.filter(a => !save.album.includes(a)));
+  const known = shuffle(route.animals.filter(a => save.album.includes(a)));
   const ids = shuffle([...fresh, ...known].slice(0, count));
-  wagons = ids.map((id, i) => makeWagon(i, id, save.trips < 3 ? 1 : 0.35));
+  wagons = ids.map((id, i) => makeWagon(i, id, trips < 3 ? 1 : 0.35, route.fill));
   for (const w of wagons) scene.add(w.root);
   s = trainLen() / 2;
   v = 0;
@@ -68,12 +88,26 @@ function newTrip() {
   placeTrain();
 }
 
+// ---------- Слабые устройства: снижаем чёткость, затем отключаем тени ----------
+let maxRatio = 2, slowFrames = 0, frames = 0;
+function adaptQuality(ms: number) {
+  if (ms > 250) return; // вкладка была скрыта или строился новый маршрут
+  frames++;
+  if (ms > 30) slowFrames++;
+  if (frames < 120) return;
+  if (slowFrames > 70) {
+    if (maxRatio > 1 && devicePixelRatio > 1) { maxRatio = Math.max(1, Math.min(devicePixelRatio, maxRatio) - 0.5); fitCamera(); }
+    else sun.castShadow = false;
+  }
+  frames = slowFrames = 0;
+}
+
 // ---------- Камера: весь поезд всегда в кадре ----------
 const camOffset = new THREE.Vector3(), camTarget = new THREE.Vector3();
 let lookY = 2;
 function fitCamera() {
   const w = innerWidth, h = innerHeight;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, maxRatio));
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -112,8 +146,8 @@ function placeTrain() {
   camTarget.set(mid, lookY, trackZ(mid) * 0.8);
   camera.position.copy(camTarget).add(camOffset);
   camera.lookAt(camTarget);
-  world.sun.position.set(mid + 14, 30, 18);
-  world.sun.target.position.set(mid, 0, 0);
+  sun.position.set(mid + 14, 30, 18);
+  sun.target.position.set(mid, 0, 0);
 }
 
 // ---------- Частицы ----------
@@ -122,6 +156,7 @@ const bits: Bit[] = [];
 const confettiGeo = boxGeo(1, 0.15, 0.6, 0.05), smokeMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
 const bitMats = [0xe2452f, 0xffc928, 0x4fb45a, 0x3b8fd9, 0xb57bee, 0xf0c64a].map(color => new THREE.MeshLambertMaterial({ color }));
 function burst(at: THREE.Vector3, n: number, hay = false, power = 5) {
+  bitMats[5].color.set(ROUTES[save.route].fill.color);
   for (let i = 0; i < n; i++) {
     const m = new THREE.Mesh(confettiGeo, hay ? bitMats[5] : bitMats[i % 5]);
     m.position.copy(at);
@@ -232,7 +267,7 @@ function reveal(w: Wagon) {
 
 function arrive() {
   phase = 'arrived';
-  save.trips++;
+  save.trips[save.route] = (save.trips[save.route] ?? 0) + 1;
   store();
   sound.whistle();
   wagons.forEach((w, i) => after(1 + i * 0.55, () => {
@@ -254,19 +289,37 @@ function arrive() {
     });
     passengers.forEach((o, i) => { for (let j = 0; j < 5; j++) after(i * 0.08 + j * 0.62, () => hop(o, PLATFORM_Y, 0.8)); });
   });
-  after(t + 4.2, showAlbum);
+  after(t + 4.2, () => { if (phase === 'arrived' && !albumOpen()) openAlbum(true); });
 }
 
-// ---------- Альбом ----------
-function showAlbum() {
-  $('cards').replaceChildren(...ANIMALS.map(id => {
+// ---------- Карта и альбом ----------
+let picked: RouteId = save.route;     // маршрут, открытый в альбоме
+let autoNext = 0;
+const albumOpen = () => !$('album').hidden;
+
+function drawAlbum(route: RouteId) {
+  picked = route;
+  $('album').style.setProperty('--route', ROUTES[route].color);
+  $('tabs').replaceChildren(...ROUTE_IDS.map(id => {
+    const b = document.createElement('button');
+    b.className = 'tab' + (id === route ? ' active' : '') + (complete(id) ? ' done' : '');
+    b.style.background = ROUTES[id].color;
+    b.setAttribute('aria-label', sound.lineOf(`go-${id}`).split('!')[0]);
+    b.setAttribute('aria-pressed', String(id === route));
+    b.innerHTML = `<svg viewBox="0 0 48 48">${ROUTES[id].icon}</svg>`;
+    b.onclick = () => { sound.unlock(); sound.pop(); drawAlbum(id); };
+    return b;
+  }));
+  $('cards').replaceChildren(...ROUTES[route].animals.map(id => {
     const b = document.createElement('button'), img = new Image(), got = save.album.includes(id);
-    img.src = pics[id];
+    img.src = portrait(renderer, id);
     img.alt = '';
     b.className = got ? 'card' : 'card locked';
     b.setAttribute('aria-label', got ? sound.lineOf(id) : 'Ещё не найден');
     b.append(img);
     b.onclick = () => {
+      clearTimeout(autoNext);
+      sound.unlock();
       b.classList.remove('bounce');
       void b.offsetWidth; // перезапуск анимации
       b.classList.add('bounce');
@@ -275,12 +328,43 @@ function showAlbum() {
     };
     return b;
   }));
+  clearTimeout(autoNext);
+  fitCamera(); // портреты рисовались на этом же холсте
+  renderer.render(scene, camera);
+}
+function openAlbum(finished = false) {
+  drawAlbum(save.route);
   $('album').hidden = false;
-  sound.say('again', 0.4);
+  if (!finished) return;
+  if (!complete(save.route)) return sound.say('again', 0.4);
+  // Маршрут собран: немного любуемся и предлагаем следующий
+  const from = ROUTE_IDS.indexOf(save.route), order = ROUTE_IDS.map((_, i) => ROUTE_IDS[(from + 1 + i) % ROUTE_IDS.length]);
+  const next = order.find(r => !complete(r)) ?? order[0];
+  sound.say('route-done', 0.4);
+  autoNext = window.setTimeout(() => { if (albumOpen()) { sound.pop(); drawAlbum(next); } }, 3500);
+}
+$('map').onclick = () => {
+  sound.unlock();
+  sound.pop();
+  if (albumOpen()) closeAlbum(); else openAlbum(phase === 'arrived');
+};
+function closeAlbum() {
+  clearTimeout(autoNext);
+  $('album').hidden = true;
+  lastTouch = time;
+  if (phase === 'arrived') { newTrip(); start(); }
 }
 $('next').onclick = () => {
   sound.unlock();
+  if (picked === save.route && phase !== 'arrived') {
+    closeAlbum();
+    if (phase === 'ready') start();
+    return;
+  }
+  clearTimeout(autoNext);
   $('album').hidden = true;
+  save.route = picked;
+  store();
   newTrip();
   start();
 };
@@ -288,7 +372,7 @@ function start() {
   phase = 'ride';
   lastTouch = time;
   toot();
-  sound.say('start', 1.1);
+  sound.say(`go-${save.route}`, 1.1);
 }
 
 const mute = $('mute');
@@ -298,7 +382,7 @@ drawMute();
 
 // ---------- Касания ----------
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tmp = new THREE.Vector3();
-function pick(px: number, py: number): Car | THREE.Group | null {
+function pick(px: number, py: number): Car | THREE.Mesh | null {
   ndc.set((px / innerWidth) * 2 - 1, 1 - (py / innerHeight) * 2);
   ray.setFromCamera(ndc, camera);
   const list = cars();
@@ -315,8 +399,8 @@ function pick(px: number, py: number): Car | THREE.Group | null {
     if (d < bestD) { bestD = d; best = c; }
   }
   if (best) return best;
-  const cloud = ray.intersectObjects(world.clouds, true)[0];
-  return cloud ? (cloud.object.parent as THREE.Group) : null;
+  const cloud = ray.intersectObjects(world.clouds, false)[0];
+  return cloud ? (cloud.object as THREE.Mesh) : null;
 }
 canvas.addEventListener('pointerdown', e => {
   e.preventDefault();
@@ -326,9 +410,10 @@ canvas.addEventListener('pointerdown', e => {
   arrowOn = null;
   const t = pick(e.clientX, e.clientY);
   if (!t) return;
-  if (t instanceof THREE.Group) {
+  if (t instanceof THREE.Mesh) {
     sound.boing();
-    tween(0.6, k => t.scale.setScalar(1 + Math.sin(k * Math.PI * 2) * (1 - k) * 0.4));
+    const base: number = t.userData.s ??= t.scale.x;
+    tween(0.6, k => t.scale.setScalar(base * (1 + Math.sin(k * Math.PI * 2) * (1 - k) * 0.4)));
   } else if (t === loco) toot();
   else if (phase === 'ride') tapWagon(t as Wagon);
 });
@@ -353,7 +438,7 @@ function update(dt: number) {
   if (phase === 'ride') {
     const done = allFound();
     // Без проигрыша: поезд ждёт у семафора, пока не найдут всех
-    const stop = done ? LENGTH + trainLen() / 2 : signalX + 0.5;
+    const stop = done ? LENGTH + trainLen() / 2 : SIGNAL_X + 0.5;
     const left = Math.max(0, stop - s);
     const cruise = done ? THREE.MathUtils.clamp(left / 7, BASE_SPEED, 20) : BASE_SPEED;
     const want = Math.min(cruise, Math.sqrt(2 * BRAKE * left));
@@ -375,7 +460,7 @@ function update(dt: number) {
   }
   for (const w of wagons) {
     const a = w.animal;
-    blink(a, time, w.index);
+    blink(a.eyes, time, w.index);
     if (w.state === 'found') {
       a.head.rotation.z = Math.sin(time * 4 + w.index) * 0.12;
       if (!w.busy && phase === 'ride') a.root.position.y = STAND + Math.abs(Math.sin(time * 4 + w.index)) * 0.16;
@@ -389,21 +474,20 @@ function update(dt: number) {
   }
   world.signal.red.visible = !allFound();
   world.signal.green.visible = allFound();
-  for (const m of world.mills) m.rotation.z -= dt * 0.8;
+  blink(loco.eyes, time, 0.5);
+  updateWorld(world, time, dt, camTarget.x);
   updateBits(dt);
 }
 
 let last = performance.now();
 renderer.setAnimationLoop(now => {
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  adaptQuality(now - last);
   last = now;
-  update(dt);
+  if (!(albumOpen() && phase === 'ride')) update(dt); // открытая карта ставит поездку на паузу
   renderer.render(scene, camera);
 });
 newTrip();
-// Прогреть шейдеры тел животных, чтобы первое открытие не дёргалось
-renderer.compile(makeAnimal('cow').root, camera, scene);
-
 if (import.meta.env.DEV) Object.assign(window, {
   __game: {
     state: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, phase, s, v, time, wagons: wagons.map(w => ({ id: w.animal.id, state: w.state })), save }),
