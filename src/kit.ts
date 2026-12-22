@@ -5,10 +5,51 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 // Геометрии и материалы общие: новые поездки не копят память видеокарты.
 const mats = new Map<number, THREE.MeshLambertMaterial>();
 const geos = new Map<string, THREE.BufferGeometry>();
+
+/** Сколько снега лежит на мире: 0 — лето, 1 — зима. Белит всё, что смотрит вверх. */
+export const snowCover = { value: 0 };
+export function snowy<T extends THREE.Material>(m: T): T {
+  m.onBeforeCompile = s => {
+    s.uniforms.snowCover = snowCover;
+    s.fragmentShader = s.fragmentShader
+      .replace('void main() {', 'uniform float snowCover;\nvoid main() {')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float up = dot(normalize(vNormal), (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.94, 1.0), smoothstep(0.25, 0.7, up) * snowCover);`);
+  };
+  m.customProgramCacheKey = () => 'snowy';
+  return m;
+}
+const plainMats = new Map<number, THREE.MeshLambertMaterial>();
+/** Материал, на который снег не ложится: рельсы, вода. */
+export function dryMat(color: number) {
+  let m = plainMats.get(color);
+  if (!m) plainMats.set(color, m = new THREE.MeshLambertMaterial({ color }));
+  return m;
+}
+const BULBS = [0xff3b30, 0xffc928, 0x3fd65a, 0x4aa8ff];
+export const bulbMats = BULBS.map(color => new THREE.MeshBasicMaterial({ color }));
+/** Огоньки мигают по очереди. */
+export function blinkBulbs(time: number) {
+  bulbMats.forEach((m, i) => m.color.set(BULBS[i]).multiplyScalar(0.55 + 0.75 * Math.max(0, Math.sin(time * 3 + i * Math.PI / 2))));
+}
+export function bulbs(parent: THREE.Object3D, key: string, points: [number, number, number][], r = 0.11) {
+  bulbMats.forEach((m, c) => {
+    const own = points.filter((_, i) => i % 4 === c);
+    if (own.length) parent.add(new THREE.Mesh(geo(`bulbs:${key}:${c}`, () =>
+      mergeGeometries(own.map(p => new THREE.SphereGeometry(r, 8, 6).translate(...p)))), m));
+  });
+}
 export function mat(color: number) {
   let m = mats.get(color);
-  if (!m) mats.set(color, m = new THREE.MeshLambertMaterial({ color }));
+  if (!m) mats.set(color, m = snowy(new THREE.MeshLambertMaterial({ color })));
   return m;
+}
+/** Окна и фонари: ночью светятся тёплым. */
+export const LAMP = 0xffc929;
+export function lightWindows(k: number) {
+  for (const c of [0x9adcf5, 0xffe28a, LAMP]) mat(c).emissive.set(0xffb640).multiplyScalar(k * 0.9);
+  glossMat(0xbfeaff).emissive.set(0xffb640).multiplyScalar(k * 0.9);
 }
 // Блестящий вариант тех же цветов: поезд сделан из «винила», как и животные
 export const glossy = { env: null as THREE.Texture | null };

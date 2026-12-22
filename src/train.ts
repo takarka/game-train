@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { add, bake, ball, boxGeo, cylGeo, group } from './kit';
-import { addEye, addPart, info, propGeo } from './models';
+import { add, bake, ball, boxGeo, bulbs, cylGeo, group } from './kit';
+import { addEye, addPart, info, propGeo, toyMat } from './models';
 import { makeAnimal, type Animal, type AnimalId } from './animals';
 
 export const WAGON_GAP = 3.7;
@@ -8,7 +8,7 @@ export const HAY_TOP = 2.05;
 export const HIDE_Z = -0.45; // чтобы нос не торчал сквозь стенку вагона
 const WAGON_COLORS = [0x3b8fd9, 0x4fb45a, 0xf2902a, 0x9a63c9, 0x23a8a0];
 
-export interface Car { root: THREE.Group; tilt: THREE.Group; wheels: THREE.Object3D[]; offset: number }
+export interface Car { root: THREE.Group; tilt: THREE.Group; wheels: THREE.Object3D[]; offset: number; decor: THREE.Group }
 /** Чем наполнены вагоны: цвет и торчащие травинки. */
 export interface Fill { color: number; straw?: number }
 const heaps = new Map<number, THREE.MeshStandardMaterial>();
@@ -53,7 +53,19 @@ export function makeLoco(): Car & { chimney: THREE.Object3D; eyes: THREE.Object3
   }
   for (const z of [-0.15, 0.8]) add(glass, cylGeo(0.84, 0.84, 0.15, 40), 0xffc62e, [0, 1.72, z], [1, 1, 1], [Math.PI / 2, 0, 0]);
   bake(glass, 'loco-trim', true);
-  return { root, tilt, wheels, eyes, chimney: group(t, 0, 3.4, 1.15), offset: 0 };
+  // Новогодний наряд: гирлянда на котле и колпак на кабине
+  const decor = group(t), pts: [number, number, number][] = [];
+  for (const s of [-1, 1]) for (let i = 0; i < 9; i++) {
+    const a = 0.42 - Math.abs(Math.sin((i / 8) * Math.PI * 2)) * 0.3;
+    pts.push([s * Math.cos(a) * 0.9, 1.72 + Math.sin(a) * 0.9, -0.45 + i * 0.21]);
+  }
+  bulbs(decor, 'loco', pts, 0.085);
+  const hat = new THREE.Mesh(propGeo('santahat'), toyMat);
+  hat.position.set(0, 2.98, -1.2);
+  hat.scale.setScalar(2.3);
+  hat.castShadow = true;
+  decor.add(hat);
+  return { root, tilt, wheels, eyes, decor, chimney: group(t, 0, 3.4, 1.15), offset: 0 };
 }
 
 export function makeWagon(index: number, id: AnimalId, peek: number, fill: Fill): Wagon {
@@ -84,8 +96,11 @@ export function makeWagon(index: number, id: AnimalId, peek: number, fill: Fill)
   animal.root.position.set(0, hideY, HIDE_Z);
   animal.body.visible = false;
   t.add(animal.root);
+  const decor = group(t), pts: [number, number, number][] = [];
+  for (const s of [-1, 1]) for (let i = 0; i < 12; i++) pts.push([-1.35 + i * 0.245, 1.93 - Math.abs(Math.sin((i / 11) * Math.PI * 2)) * 0.26, s * 1.02]);
+  bulbs(decor, 'wagon', pts, 0.085);
   return {
-    root, tilt: t, wheels, animal, index, hideY, state: 'hidden', heardAt: 0, busy: false,
+    root, tilt: t, wheels, decor, animal, index, hideY, state: 'hidden', heardAt: 0, busy: false,
     offset: 4.0 + index * WAGON_GAP,
   };
 }

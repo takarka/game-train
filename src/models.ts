@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { ballGeo, glossy, group } from './kit';
+import { ballGeo, glossy, group, snowy } from './kit';
 import bin from './models/models.bin?url&inline';
 import info from './models/models.json';
 
@@ -43,7 +43,9 @@ const gloss = (color: number) => new THREE.MeshStandardMaterial({ color, roughne
 const eyeWhite = gloss(0xffffff), eyeDark = gloss(0x21130f), eyeIris = gloss(0x7a4526);
 const shine = new THREE.MeshBasicMaterial({ color: 0xffffff });
 /** Предметы пейзажа: их много, поэтому материал проще. */
-export const propMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+/** Для подарков, Деда Мороза и леденцов: снег на них не ложится. */
+export const toyMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+export const propMat = snowy(new THREE.MeshLambertMaterial({ vertexColors: true }));
 
 /** Один раз до первой отрисовки: отражения для материалов. */
 export function initModels(renderer: THREE.WebGLRenderer) {

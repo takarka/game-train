@@ -10,7 +10,7 @@ const urls = import.meta.glob<string>('./audio/*.mp3', { eager: true, query: '?u
 const urlOf = (name: string) => urls[`./audio/${name}.mp3`];
 
 let ctx: AudioContext | undefined;
-let master: GainNode, musicBus: GainNode, noiseBuf: AudioBuffer;
+let master: GainNode, musicBus: GainNode, rainBus: GainNode, noiseBuf: AudioBuffer;
 let muted = read('train.muted') === '1';
 const buffers = new Map<string, AudioBuffer>();
 let voiceSrc: AudioBufferSourceNode | undefined;
@@ -38,7 +38,14 @@ export function unlock() {
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  const c = ctx;
+  const c = ctx, rain = c.createBufferSource(), soft = c.createBiquadFilter();
+  rain.buffer = noiseBuf;
+  rain.loop = true;
+  soft.type = 'bandpass'; soft.frequency.value = 1700; soft.Q.value = 0.4;
+  rainBus = c.createGain();
+  rainBus.gain.value = rainLevel;
+  rain.connect(soft).connect(rainBus).connect(master);
+  rain.start();
   for (const [path, url] of Object.entries(urls)) {
     const name = path.slice('./audio/'.length, -'.mp3'.length);
     fetch(url).then(r => r.arrayBuffer()).then(b => c.decodeAudioData(b))
@@ -51,6 +58,14 @@ export function unlock() {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { window.speechSynthesis?.cancel(); void ctx?.suspend(); } else void ctx?.resume();
 });
+
+let rainLevel = 0;
+/** Шум дождя, 0..1. */
+export function setRain(k: number) {
+  if (Math.abs(k * 0.09 - rainLevel) < 0.001) return;
+  rainLevel = k * 0.09;
+  if (ctx) rainBus.gain.value = rainLevel;
+}
 
 function playBuffer(name: string) {
   const b = buffers.get(name);
@@ -224,8 +239,25 @@ export function fanfare() {
 
 // ---------- Музыка: простая собственная мелодия ----------
 const N: Record<string, number> = { c: 262, d: 294, e: 330, f: 349, g: 392, a: 440, b: 494, C: 523 };
-const melody = 'c-e-g-e-f-a-g---e-g-C-g-a-f-e---d-f-a-f-e-g-C---b-a-g-f-e-d-c---';
-const bass = 'cccccccgccccffccddggccccggggcccc';
+const TUNES = {
+  road: { melody: 'c-e-g-e-f-a-g---e-g-C-g-a-f-e---d-f-a-f-e-g-C---b-a-g-f-e-d-c---', bass: 'cccccccgccccffccddggccccggggcccc' },
+  // Jingle Bells, 1857 год, общественное достояние
+  winter: {
+    melody: 'e-e-e---e-e-e---e-g-c--de-------f-f-f--ff-e-e-eee-d-d-e-d---g---e-e-e---e-e-e---e-g-c--de-------f-f-f--ff-e-e-eeg-g-f-d-c-------',
+    bass: 'ccccccccccccccccffffccccddddggggccccccccccccccccffffccccggggcccc',
+  },
+};
+let tune = TUNES.road;
+export function setWinterMusic(on: boolean) {
+  const t = on ? TUNES.winter : TUNES.road;
+  if (t !== tune) { tune = t; step = 0; }
+}
+/** Дед Мороз: «хо-хо-хо» */
+export function hoho() {
+  for (const at of [0, 0.32, 0.64]) voice(at, 0.24, [[0, 170], [0.3, 190], [1, 130]], 520, 0.6);
+  return 0.95;
+}
+export const firework = () => { noise(0, 0.5, 0.16, ['lowpass', 900, 150]); noise(0.12, 0.6, 0.05, ['highpass', 4000, 6000]); };
 let nextNote = 0, step = 0, key = 1;
 /** У каждого маршрута своя высота мелодии. */
 export const setMusicKey = (k: number) => { key = k; };
@@ -233,8 +265,9 @@ function scheduleMusic() {
   if (!ctx || ctx.state !== 'running') return;
   if (nextNote < ctx.currentTime) nextNote = ctx.currentTime + 0.05;
   while (nextNote < ctx.currentTime + 0.25) {
-    const at = nextNote - ctx.currentTime, m = melody[step % melody.length];
+    const at = nextNote - ctx.currentTime, { melody, bass } = tune, m = melody[step % melody.length];
     if (m !== '-') tone({ at, dur: 0.24, type: 'triangle', vol: 0.13, freq: [[0, N[m] * key]], out: musicBus });
+    if (tune === TUNES.winter && step % 2 === 0) tone({ at, dur: 0.07, type: 'triangle', vol: step % 4 ? 0.02 : 0.035, freq: [[0, 3100]], out: musicBus }); // бубенцы
     if (step % 2 === 0) {
       const root = (N[bass[(step / 2) % bass.length]] / 2) * key;
       tone({ at, dur: 0.16, vol: 0.16, freq: [[0, step % 4 ? root * 1.5 : root]], out: musicBus });

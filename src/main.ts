@@ -3,10 +3,12 @@ import { isAnimal, portrait, type AnimalId } from './animals';
 import { add, after, ballGeo, boxGeo, clearTweens, cylGeo, easeOutBack, tween, updateTweens } from './kit';
 import { blink, initModels } from './models';
 import { ROUTE_IDS, ROUTES, type RouteId } from './routes';
+import { planTrip, Sky, TIMES, WEATHERS, type DayTime, type Weather } from './sky';
+import { ICONS } from './icons';
 import * as sound from './sound';
 import { read, write } from './storage';
 import { HAY_TOP, HIDE_Z, makeLoco, makeWagon, WAGON_GAP, type Car, type Wagon } from './train';
-import { buildWorld, disposeWorld, LENGTH, setupLight, SIGNAL_X, trackYaw, trackZ, updateWorld, type World } from './world';
+import { buildWorld, disposeWorld, LENGTH, SIGNAL_X, trackYaw, trackZ, updateWorld, type World } from './world';
 
 const BASE_SPEED = 4.6, BRAKE = 3;
 const PLATFORM_Y = 0.5;
@@ -20,7 +22,6 @@ initModels(renderer);
 renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 0.5, 400);
-const sun = setupLight(scene);
 let world: World;
 
 // ---------- Сохранение ----------
@@ -44,6 +45,7 @@ let phase: 'ready' | 'ride' | 'arrived' = 'ready';
 let time = 0, s = 0, v = 0, lastTouch = 0, chugDist = 0, smokeIn = 0;
 const loco = makeLoco();
 scene.add(loco.root);
+const sky = new Sky(scene, loco.root);
 let wagons: Wagon[] = [];
 let shownRoute: RouteId | null = null;
 let passengers: THREE.Object3D[] = [];
@@ -68,7 +70,7 @@ function newTrip() {
   const route = ROUTES[save.route], trips = save.trips[save.route] ?? 0;
   if (shownRoute !== save.route) {
     if (world) disposeWorld(world);
-    world = buildWorld(scene, save.route);
+    world = buildWorld(scene, save.route, sky.cloudMat);
     shownRoute = save.route;
     sound.setMusicKey(route.music);
   }
@@ -79,6 +81,13 @@ function newTrip() {
   const ids = shuffle([...fresh, ...known].slice(0, count));
   wagons = ids.map((id, i) => makeWagon(i, id, trips < 3 ? 1 : 0.35, route.fill));
   for (const w of wagons) scene.add(w.root);
+  world.santa.position.x = LENGTH + trainLen() / 2 - 0.4;
+  // У каждой поездки своя погода и время суток
+  sky.setRoute(route, save.route === 'north');
+  [sky.weather, sky.time] = planTrip(save.route, trips, Object.values(save.trips).reduce((a, b) => a + b, 0));
+  chosen = turned = false;
+  sky.settle();
+  drawSkies();
   s = trainLen() / 2;
   v = 0;
   phase = 'ready';
@@ -97,7 +106,7 @@ function adaptQuality(ms: number) {
   if (frames < 120) return;
   if (slowFrames > 70) {
     if (maxRatio > 1 && devicePixelRatio > 1) { maxRatio = Math.max(1, Math.min(devicePixelRatio, maxRatio) - 0.5); fitCamera(); }
-    else sun.castShadow = false;
+    else sky.shadows = false;
   }
   frames = slowFrames = 0;
 }
@@ -110,10 +119,12 @@ function fitCamera() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, maxRatio));
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  camera.updateProjectionMatrix();
   // На вертикальном экране смотрим вдоль поезда, иначе вагоны слишком мелкие
   const k = THREE.MathUtils.clamp((1.5 - camera.aspect) / 0.9, 0, 1);
-  const az = THREE.MathUtils.lerp(0.5, 1.05, k), el = THREE.MathUtils.lerp(0.22, 0.72, k);
+  const az = THREE.MathUtils.lerp(0.5, 0.98, k), el = THREE.MathUtils.lerp(0.22, 0.46, k);
+  camera.fov = THREE.MathUtils.lerp(35, 46, k);
+  // Сдвигаем кадр вверх: поезд ниже середины, над ним видно небо
+  camera.setViewOffset(w, h, 0, -h * THREE.MathUtils.lerp(0.11, 0.17, k), w, h);
   const dir = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
   const half = trainLen() / 2 + 2, p = new THREE.Vector3(), target = new THREE.Vector3(0, lookY = THREE.MathUtils.lerp(3.1, 2, k), 0);
   let lo = 8, hi = 140;
@@ -125,7 +136,7 @@ function fitCamera() {
     let ok = true;
     for (const x of [-half, half]) for (const y of [0, 4.4]) for (const z of [-1.2, 1.2]) {
       p.set(x, y, z).project(camera);
-      if (Math.abs(p.x) > 0.93 || Math.abs(p.y) > 0.72) ok = false;
+      if (Math.abs(p.x) > 0.93 || p.y > 0.72 || p.y < -0.86) ok = false;
     }
     if (ok) hi = d; else lo = d;
   }
@@ -146,8 +157,7 @@ function placeTrain() {
   camTarget.set(mid, lookY, trackZ(mid) * 0.8);
   camera.position.copy(camTarget).add(camOffset);
   camera.lookAt(camTarget);
-  sun.position.set(mid + 14, 30, 18);
-  sun.target.position.set(mid, 0, 0);
+  camera.updateMatrixWorld();
 }
 
 // ---------- Частицы ----------
@@ -180,6 +190,19 @@ function updateBits(dt: number) {
     const k = b.life / b.max;
     if (b.g < 0) b.m.scale.setScalar(b.size + Math.sin(k * Math.PI) * 0.6);
     else { b.m.rotation.x += dt * 9; b.m.rotation.z += dt * 7; b.m.scale.setScalar(b.size * Math.min(1, (1 - k) * 3)); }
+  }
+}
+
+// ---------- Салют ----------
+const sparkMats = [0xff5a5a, 0xffd23c, 0x5fe07a, 0x6ab8ff, 0xd08bff].map(color => new THREE.MeshBasicMaterial({ color, fog: false }));
+function firework() {
+  sound.firework();
+  const at = new THREE.Vector3(camTarget.x + (Math.random() - 0.5) * 20, 10 + Math.random() * 3, -13), m = sparkMats[Math.floor(Math.random() * 5)];
+  for (let i = 0; i < 34; i++) { // точки равномерно по шару
+    const y = 1 - (i / 33) * 2, r = Math.sqrt(1 - y * y), a = i * 2.4;
+    const b = new THREE.Mesh(ballGeo(), m);
+    b.position.copy(at);
+    spawn({ m: b, v: new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r).multiplyScalar(4.5), life: 0, max: 1.5, g: 1.8, size: 0.17 });
   }
 }
 
@@ -241,6 +264,7 @@ function reveal(w: Wagon) {
   const a = w.animal, from = a.root.position.y;
   a.body.visible = true;
   a.head.rotation.z = 0;
+  if (a.hat) a.hat.visible = winterOn;
   sound.pop();
   squash(w, 1.2);
   burst(w.root.position.clone().setY(HAY_TOP), 26, true);
@@ -283,13 +307,78 @@ function arrive() {
   const t = 1.6 + wagons.length * 0.55;
   after(t, () => {
     sound.fanfare();
-    sound.say('finish', 1.1);
+    sound.say(winterOn ? 'newyear' : 'finish', 1.1);
+    if (winterOn || sky.time === 'night') for (let i = 0; i < 7; i++) after(i * 0.5, firework);
     for (let i = 0; i < 4; i++) after(i * 0.45, () => {
       for (const w of wagons) burst(w.root.position.clone().add(new THREE.Vector3(0, 2, 2)), 9, false, 8);
     });
     passengers.forEach((o, i) => { for (let j = 0; j < 5; j++) after(i * 0.08 + j * 0.62, () => hop(o, PLATFORM_Y, 0.8)); });
   });
   after(t + 4.2, () => { if (phase === 'arrived' && !albumOpen()) openAlbum(true); });
+}
+
+// ---------- Погода и время суток ----------
+let winterOn = false;   // Новый год: гирлянды, колпаки, Дед Мороз
+let chosen = false;     // ребёнок выбрал сам: больше не меняем до конца поездки
+let turned = false;     // перемена в середине пути уже была
+let skiesTimer = 0;
+const SKY_TINT: Record<DayTime, string> = { day: '#b9e4fa', evening: '#ffcfa8', night: '#2b3a78' };
+function drawSkies() {
+  const w = $('weather');
+  w.innerHTML = ICONS[sky.weather === 'sunny' ? sky.time : sky.weather];
+  w.style.background = SKY_TINT[sky.time];
+  const row = <T extends Weather | DayTime>(ids: readonly T[], now: T, line: (id: T) => sound.VoiceId, set: (id: T) => void) => {
+    const div = document.createElement('div');
+    div.append(...ids.map(id => {
+      const b = document.createElement('button');
+      b.className = 'sky' + (id === now ? ' active' : '');
+      b.innerHTML = ICONS[id];
+      b.style.background = SKY_TINT[id as DayTime] ?? SKY_TINT.day;
+      b.setAttribute('aria-label', sound.lineOf(line(id)));
+      b.setAttribute('aria-pressed', String(id === now));
+      b.onclick = () => { sound.unlock(); set(id); };
+      return b;
+    }));
+    return div;
+  };
+  $('skies').replaceChildren(
+    row(WEATHERS, sky.weather, id => `w-${id}`, id => changeSky(id, sky.time)),
+    row(TIMES, sky.time, id => `t-${id}`, id => changeSky(sky.weather, id)));
+}
+function changeSky(w: Weather, t: DayTime, byChild = true) {
+  const rainbow = sky.weather === 'rain' && w === 'sunny' && t !== 'night';
+  const line: sound.VoiceId = rainbow ? 'rainbow' : t !== sky.time ? `t-${t}` : `w-${w}`;
+  if (byChild) { chosen = true; lastTouch = time; }
+  sky.setWeather(w);
+  sky.time = t;
+  drawSkies();
+  sound.pop();
+  if (byChild || rainbow) sound.say(line, 0.2);
+  if (!$('skies').hidden) showSkies(true, 4);
+}
+/** Панель сама закрывается, чтобы не мешать играть. */
+function showSkies(on: boolean, sec = 6) {
+  clearTimeout(skiesTimer);
+  $('skies').hidden = !on;
+  $('weather').setAttribute('aria-expanded', on ? 'true' : 'false');
+  if (on) skiesTimer = window.setTimeout(() => showSkies(false), sec * 1000);
+}
+$('weather').onclick = () => { sound.unlock(); sound.pop(); showSkies(!!$('skies').hidden); };
+/** В пути: дождь кончается радугой, иначе день переходит в вечер, вечер — в ночь, ночь — в утро. */
+function turnSky() {
+  if (turned || chosen || s < 215) return;
+  turned = true;
+  if (sky.weather === 'rain') changeSky('sunny', sky.time === 'night' ? 'day' : sky.time, false);
+  else changeSky(sky.weather, TIMES[(TIMES.indexOf(sky.time) + 1) % 3], false);
+}
+function updateWinter() {
+  const on = sky.winter > 0.4;
+  world.decor.visible = on;
+  for (const c of cars()) c.decor.visible = on;
+  if (on === winterOn) return;
+  winterOn = on;
+  sound.setWinterMusic(on);
+  for (const w of wagons) if (w.animal.hat) w.animal.hat.visible = on && w.state === 'found';
 }
 
 // ---------- Карта и альбом ----------
@@ -334,6 +423,7 @@ function drawAlbum(route: RouteId) {
 }
 function openAlbum(finished = false) {
   drawAlbum(save.route);
+  showSkies(false);
   $('album').hidden = false;
   if (!finished) return;
   if (!complete(save.route)) return sound.say('again', 0.4);
@@ -382,9 +472,11 @@ drawMute();
 
 // ---------- Касания ----------
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tmp = new THREE.Vector3();
-function pick(px: number, py: number): Car | THREE.Mesh | null {
+type Tap = Car | THREE.Mesh | 'sun' | 'moon' | 'santa' | null;
+function pick(px: number, py: number): Tap {
   ndc.set((px / innerWidth) * 2 - 1, 1 - (py / innerHeight) * 2);
   ray.setFromCamera(ndc, camera);
+  if (phase === 'arrived' && winterOn && ray.intersectObject(world.santa).length) return 'santa';
   const list = cars();
   const hit = ray.intersectObjects(list.map(c => c.root), true)[0];
   for (let o: THREE.Object3D | null = hit?.object ?? null; o; o = o.parent) {
@@ -399,6 +491,11 @@ function pick(px: number, py: number): Car | THREE.Mesh | null {
     if (d < bestD) { bestD = d; best = c; }
   }
   if (best) return best;
+  for (const [id, face] of [['sun', sky.sunFace], ['moon', sky.moonFace]] as const) {
+    if (!face.visible) continue;
+    tmp.copy(face.position).project(camera);
+    if (Math.hypot(((tmp.x + 1) / 2) * innerWidth - px, ((1 - tmp.y) / 2) * innerHeight - py) < Math.max(44, innerHeight * 0.09)) return id;
+  }
   const cloud = ray.intersectObjects(world.clouds, false)[0];
   return cloud ? (cloud.object as THREE.Mesh) : null;
 }
@@ -408,8 +505,17 @@ canvas.addEventListener('pointerdown', e => {
   if (phase === 'ready') return start();
   lastTouch = time;
   arrowOn = null;
+  showSkies(false);
   const t = pick(e.clientX, e.clientY);
   if (!t) return;
+  if (t === 'santa') {
+    sound.say('santa', sound.hoho() + 0.1);
+    burst(world.santa.position.clone().setY(3), 14);
+  } else if (t === 'sun' || t === 'moon') {
+    const face = t === 'sun' ? sky.sunFace : sky.moonFace;
+    tween(0.7, k => { face.userData.poke = Math.sin(k * Math.PI * 3) * (1 - k) * 0.25; });
+    after(0.35, () => changeSky(sky.weather, t === 'sun' ? 'night' : 'day'));
+  } else
   if (t instanceof THREE.Mesh) {
     sound.boing();
     const base: number = t.userData.s ??= t.scale.x;
@@ -452,8 +558,12 @@ function update(dt: number) {
   smokeIn -= dt * (0.4 + v / 4);
   if (smokeIn < 0) { smokeIn = 0.45; puff(); }
 
+  if (phase === 'ride') turnSky();
   updateTweens(dt);
   placeTrain();
+  sky.update(dt, time, camera, camTarget.x, camTarget.z);
+  sound.setRain(sky.rain);
+  updateWinter();
   for (const c of cars()) {
     for (const w of c.wheels) w.rotation.z -= (v * dt) / w.userData.r;
     c.tilt.rotation.z = Math.sin(time * 7 + c.offset) * 0.006 * Math.min(v, 5);
@@ -475,7 +585,7 @@ function update(dt: number) {
   world.signal.red.visible = !allFound();
   world.signal.green.visible = allFound();
   blink(loco.eyes, time, 0.5);
-  updateWorld(world, time, dt, camTarget.x);
+  updateWorld(world, time, dt, sky.cloud);
   updateBits(dt);
 }
 
@@ -490,8 +600,10 @@ renderer.setAnimationLoop(now => {
 newTrip();
 if (import.meta.env.DEV) Object.assign(window, {
   __game: {
-    state: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, phase, s, v, time, wagons: wagons.map(w => ({ id: w.animal.id, state: w.state })), save }),
+    state: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, phase, s, v, time, weather: sky.weather, day: sky.time, winterOn, wagons: wagons.map(w => ({ id: w.animal.id, state: w.state })), save }),
+    sky: (w: Weather, t: DayTime) => { changeSky(w, t); sky.settle(); },
     skip: (sec: number) => { for (let t = 0; t < sec; t += 1 / 30) update(1 / 30); },
+    sunAt: () => { tmp.copy((sky.sunFace.visible ? sky.sunFace : sky.moonFace).position).project(camera); return [((tmp.x + 1) / 2) * innerWidth, ((1 - tmp.y) / 2) * innerHeight]; },
     at: (i: number) => { tmp.copy(cars()[i].root.position).setY(1.4).project(camera); return [((tmp.x + 1) / 2) * innerWidth, ((1 - tmp.y) / 2) * innerHeight]; },
   },
 });

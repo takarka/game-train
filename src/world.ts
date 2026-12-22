@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { add, bake, ball, ballGeo, boxGeo, cylGeo, group, mat, plainBoxGeo } from './kit';
-import { propGeo, propMat, type PropId } from './models';
+import { add, bake, ball, ballGeo, boxGeo, bulbs, cylGeo, dryMat, group, LAMP, mat, plainBoxGeo } from './kit';
+import { propGeo, propMat, toyMat, type PropId } from './models';
 import { ROUTES, type RouteId } from './routes';
 
 export const LENGTH = 420;   // путь от станции А (x = 0) до станции Б
@@ -49,8 +49,8 @@ function instances(root: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Mat
     root.add(im);
   }
 }
-function prop(root: THREE.Object3D, id: PropId, x: number, z: number, s = 1, ry = 0) {
-  const m = new THREE.Mesh(propGeo(id), propMat);
+function prop(root: THREE.Object3D, id: PropId, x: number, z: number, s = 1, ry = 0, m0: THREE.Material = propMat) {
+  const m = new THREE.Mesh(propGeo(id), m0);
   m.position.set(x, 0, z);
   m.scale.setScalar(s);
   m.rotation.y = ry;
@@ -79,7 +79,7 @@ function station(root: THREE.Object3D, x: number, roof: number, key: string) {
       add(g, cylGeo(0.28, 0.01, 0.5, 4), [0xe2452f, 0xffc928, 0x4fb45a][i % 3], [s * (5 + i * 1.3), 4 - Math.sin((i / 6) * Math.PI) * 0.7, -4], [1, 1, 0.2]);
     for (const px of [4.6, 13.3]) {
       add(g, cylGeo(0.12, 0.12, 4), 0xffffff, [s * px, 2.2, -4]);
-      ball(g, 0xffc928, [s * px, 4.3, -4], 0.24);
+      ball(g, LAMP, [s * px, 4.3, -4], 0.3);
     }
     add(g, boxGeo(2.4, 0.16, 0.7, 0.07), 0xc98d5e, [s * 8.5, 1.0, -4.6]); // скамейки
     add(g, boxGeo(2.4, 0.6, 0.14, 0.06), 0xc98d5e, [s * 8.5, 1.5, -4.95]);
@@ -95,7 +95,7 @@ function bridge(root: THREE.Object3D, key: string) {
   add(g, boxGeo(20, 0.14, 4.6, 0.05), 0xc98d5e, [0, 0.05, 0]);
   for (const s of [-1, 1]) for (const z of [-2.2, 2.2]) {
     add(g, boxGeo(0.8, 1.1, 0.8, 0.2), 0xb9c3ce, [s * 9.8, 0.5, z]);
-    ball(g, 0xffc62e, [s * 9.8, 1.25, z], 0.32);
+    ball(g, LAMP, [s * 9.8, 1.25, z], 0.34);
   }
   add(g, boxGeo(19, 0.18, 0.18, 0.07), RED, [0, 0.75, 2.2]); // спереди низко, чтобы не закрывать вагоны
   for (let i = 0; i <= 12; i++) add(g, boxGeo(0.14, 0.75, 0.14, 0.05), RED, [-9 + i * 1.5, 0.4, 2.2]);
@@ -135,13 +135,6 @@ const mill: Landmark = (root, x, w) => {
   }
   ball(fan, 0x8a4b32, [0, 0, 0.1], 0.35);
   w.spin.push(fan);
-};
-const rainbow: Landmark = root => {
-  const g = group(root, RIVER + 45, -3, -42);
-  [0xff6b6b, 0xffa94d, 0xffe066, 0x69db7c, 0x4dabf7, 0xb197fc].forEach((c, i) => {
-    const m = new THREE.Mesh(new THREE.TorusGeometry(21 - i * 1.1, 0.56, 8, 48, Math.PI), mat(c));
-    g.add(m);
-  });
 };
 const cabin: Landmark = (root, x) => {
   const g = group(root, x, 0, -14.5);
@@ -205,7 +198,7 @@ const lighthouse: Landmark = (root, x, w) => {
 const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.35, depthWrite: false });
 const castles: Landmark = (root, x) => { prop(root, 'castle', x, -11.5, 2.2, 0.2); prop(root, 'umbrella', x + 6, -10.5, 1.4); prop(root, 'umbrella', x - 5.5, -11, 1.3, 1); };
 const LANDMARKS: Record<RouteId, [number, Landmark][]> = {
-  farm: [[70, barn], [150, mill], [250, rainbow], [290, barn], [355, mill]],
+  farm: [[70, barn], [150, mill], [290, barn], [355, mill]],
   forest: [[75, cabin], [150, giants], [285, cabin], [352, giants]],
   jungle: [[72, hut], [80, hut], [150, pyramid], [285, hut], [350, pyramid]],
   north: [[72, igloos], [150, bigFir], [285, igloos], [352, bigFir]],
@@ -216,37 +209,23 @@ export interface World {
   root: THREE.Group;
   clouds: THREE.Object3D[]; signal: { red: THREE.Mesh; green: THREE.Mesh };
   spin: THREE.Object3D[]; turn: THREE.Object3D[]; bob: THREE.Object3D[];
-  snow?: THREE.Points;
+  extra: THREE.Object3D[]; // тучи пасмурной погоды
+  decor: THREE.Group; santa: THREE.Object3D; // новогоднее, видно только зимой
 }
 
-export function setupLight(scene: THREE.Scene) {
-  scene.fog = new THREE.Fog(0xffffff, 60, 190);
-  scene.background = new THREE.Color();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xb6d98a, 2.0));
-  const sun = new THREE.DirectionalLight(0xfff2d0, 2.2);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 20, bottom: -20, near: 1, far: 80 });
-  sun.shadow.normalBias = 0.05;
-  scene.add(sun, sun.target);
-  return sun;
-}
 export function disposeWorld(w: World) {
   w.root.removeFromParent();
   w.root.traverse(o => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
-  w.snow?.geometry.dispose();
 }
 
-export function buildWorld(scene: THREE.Scene, id: RouteId): World {
+export function buildWorld(scene: THREE.Scene, id: RouteId, cloudMat: THREE.Material): World {
   const R = ROUTES[id], root = group(scene);
-  const w: World = { root, clouds: [], signal: null!, spin: [], turn: [], bob: [] };
-  (scene.background as THREE.Color).set(R.sky);
-  scene.fog!.color.set(R.sky);
+  const w: World = { root, clouds: [], signal: null!, spin: [], turn: [], bob: [], extra: [], decor: group(root), santa: null! };
 
   const r = rng(7), between = (a: number, b: number) => a + r() * (b - a), any = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
   const cx = (X0 + X1) / 2, len = X1 - X0;
-  const flat = (width: number, depth: number, color: number, x: number, y: number, z: number) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat(color));
+  const flat = (width: number, depth: number, color: number, x: number, y: number, z: number, m0: THREE.Material = mat(color)) => {
+    const m = new THREE.Mesh(planeGeo, m0);
     m.scale.set(width, depth, 1);
     m.rotation.x = -Math.PI / 2;
     m.position.set(x, y, z);
@@ -257,11 +236,11 @@ export function buildWorld(scene: THREE.Scene, id: RouteId): World {
   const sea = id === 'sea';
   if (sea) {
     flat(len + 500, 0.9, 0xffffff, cx, 0.05, -20.4);
-    flat(len + 500, 280, R.water, cx, 0.04, -160.5);
+    flat(len + 500, 280, R.water, cx, 0.04, -160.5, dryMat(R.water));
   }
   // Река и мост
   flat(16.4, sea ? 100 : 160, 0xffffff, RIVER, 0.02, sea ? 29.5 : 20);
-  flat(15, sea ? 100 : 160, R.water, RIVER, 0.03, sea ? 29.5 : 20);
+  flat(15, sea ? 100 : 160, R.water, RIVER, 0.03, sea ? 29.5 : 20, dryMat(R.water));
   bridge(root, `bridge`);
 
   // Рельсы и шпалы
@@ -273,8 +252,8 @@ export function buildWorld(scene: THREE.Scene, id: RouteId): World {
     for (const s of [-0.82, 0.82]) rails.push({ x: x + Math.sin(ry) * s, y: 0.21, z: z + Math.cos(ry) * s, ry });
   }
   instances(root, plainBoxGeo(1.2, 0.08, 3), mat(R.bed), bed, false);
-  instances(root, plainBoxGeo(0.4, 0.12, 2.3), mat(0x9a6a42), ties, false);
-  instances(root, plainBoxGeo(1.08, 0.1, 0.12), mat(0x8b97a3), rails, false);
+  instances(root, plainBoxGeo(0.4, 0.12, 2.3), dryMat(0x9a6a42), ties, false);
+  instances(root, plainBoxGeo(1.08, 0.1, 0.12), dryMat(0x8b97a3), rails, false);
 
   // Пейзаж
   const nearStation = (x: number) => Math.abs(x) < 19 || Math.abs(x - LENGTH) < 19;
@@ -285,7 +264,7 @@ export function buildWorld(scene: THREE.Scene, id: RouteId): World {
 
   const hills: Item[] = [];
   for (let x = X0 - 60; x < X1 + 60; x += sea ? 55 : 16)
-    hills.push({ x: x + between(-6, 6), y: -4, z: between(-75, -48) - (sea ? 25 : 0), s: [between(16, 28), between(9, 17) * (sea ? 0.8 : 1), 15], c: any(R.hills) });
+    hills.push({ x: x + between(-6, 6), y: -4, z: between(-75, -48) - (sea ? 25 : 0), s: [between(16, 28), between(8, 12.5) * (sea ? 1.05 : 1), 15], c: any(R.hills) });
   instances(root, ballGeo(), mat(0xfffffe), hills, false);
 
   for (let x = X0; x < X1; x += R.treeStep) {
@@ -343,42 +322,58 @@ export function buildWorld(scene: THREE.Scene, id: RouteId): World {
     c.material = cloudMat;
     c.castShadow = c.receiveShadow = false;
     w.clouds.push(c);
+    const d = prop(root, 'cloud', x + 8, between(-36, -27), 1, 0, cloudMat);
+    d.position.y = between(10, 12.5);
+    d.userData.size = between(1.3, 1.7);
+    d.castShadow = d.receiveShadow = false;
+    w.extra.push(d);
   }
-  if (id === 'north') {
-    const p = new Float32Array(700 * 3);
-    for (let i = 0; i < p.length; i += 3) { p[i] = between(-35, 35); p[i + 1] = between(0, 22); p[i + 2] = between(-30, 16); }
-    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(p, 3));
-    w.snow = new THREE.Points(g, snowMat);
-    w.snow.frustumCulled = false;
-    root.add(w.snow);
-  }
+  decorate(w, R.trees.includes('firSnow'));
   return w;
 }
-// Облака подсвечены изнутри, иначе снизу они зеленеют от травы
-const cloudMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xb8bcc4, emissive: 0x9aa4b4 });
-function flake() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 32;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#fff';
-  g.arc(16, 16, 14, 0, 7);
-  g.fill();
-  return new THREE.CanvasTexture(c);
-}
-const snowMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.2, map: flake(), alphaTest: 0.4 });
+const planeGeo = new THREE.PlaneGeometry(1, 1);
 
-export function updateWorld(w: World, time: number, dt: number, mid: number) {
+const GIFTS = [0xff5a5a, 0x4aa8ff, 0x59cf6a, 0xc58bff, 0xff9f43];
+/** Новый год: гирлянды на станциях, ёлки, подарки, леденцы и Дед Мороз. */
+function decorate(w: World, north: boolean) {
+  const g = w.decor, gifts: Item[] = [], canes: Item[] = [], trees: Item[] = [], men: Item[] = [];
+  const pile = (x: number, y: number, z: number) => {
+    for (let i = 0; i < 5; i++) gifts.push({ x: x + Math.cos(i * 1.9) * (0.9 + (i % 2) * 0.5), y, z: z + 0.6 + Math.sin(i * 1.9) * 0.7, s: 0.55 + (i % 3) * 0.2, ry: i, c: GIFTS[i] });
+  };
+  for (const [x, side] of [[0, -1], [LENGTH, -1]] as const) {
+    trees.push({ x: x + side * 11, y: 0.5, z: -6.2, s: 1.15 });
+    pile(x + side * 9.4, 0.5, -4.4);
+    for (const k of [-1, 1]) canes.push({ x: x + k * 13.3, y: 0.5, z: 5.5, s: 1.25, ry: k > 0 ? Math.PI : 0 });
+    const pts: [number, number, number][] = [];
+    for (let i = 0; i <= 22; i++) pts.push([-4.6 + i * 0.418, 3.82 - Math.abs(Math.sin((i / 22) * Math.PI * 4)) * 0.28, -3.24]);
+    for (const k of [-1, 1]) for (let i = 1; i < 16; i++) pts.push([k * (4.6 + i * 0.544), 4.15 - Math.sin((i / 16) * Math.PI) * 0.95, -3.85]);
+    bulbs(group(g, x), 'station', pts, 0.13);
+  }
+  // Вдоль дороги
+  for (let x = 34, i = 0; x < LENGTH - 30; x += 17, i++) {
+    if (Math.abs(x - RIVER) < 13 || Math.abs(x - SIGNAL_X) < 5) continue;
+    const z = trackZ(x);
+    if (i % 2) { trees.push({ x, z: z - 7.5, s: 1.2, ry: i }); pile(x + 2, 0, z - 6); }
+    else {
+      for (const k of [-1, 1]) canes.push({ x: x + k * 1.1, z: z - 4.6, s: 1.15, ry: k > 0 ? Math.PI : 0 });
+      if (!north) men.push({ x: x + 6, z: z - 6.5, s: 1.15, ry: 0.3 });
+    }
+  }
+  instances(g, propGeo('gift'), toyMat, gifts);
+  instances(g, propGeo('candy'), toyMat, canes);
+  instances(g, propGeo('xmas'), toyMat, trees);
+  if (men.length) instances(g, propGeo('snowman'), toyMat, men);
+  w.santa = prop(g, 'santa', LENGTH, 4.4, 1.15, 0.45, toyMat);
+  w.santa.position.y = 0.5;
+}
+
+export function updateWorld(w: World, time: number, dt: number, cloud: number) {
+  for (const d of w.extra) { d.visible = cloud > 0.02; d.scale.setScalar(d.userData.size * cloud); }
   for (const m of w.spin) m.rotation.z -= dt * 0.8;
   for (const m of w.turn) m.rotation.y += dt * 0.9;
   w.bob.forEach((b, i) => { b.position.y = Math.sin(time * 1.4 + i) * 0.18; b.rotation.z = Math.sin(time * 1.1 + i * 2) * 0.06; });
-  if (w.snow) {
-    w.snow.position.x = mid;
-    const a = w.snow.geometry.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < a.count; i++) {
-      const y = a.getY(i) - dt * (1.6 + (i % 5) * 0.25);
-      a.setY(i, y < 0 ? 22 : y);
-      a.setX(i, a.getX(i) + Math.sin(time + i) * dt * 0.4);
-    }
-    a.needsUpdate = true;
+  if (w.decor.visible) {
+    w.santa.rotation.z = Math.sin(time * 2.4) * 0.06;
+    w.santa.position.y = 0.5 + Math.abs(Math.sin(time * 2.4)) * 0.1;
   }
 }
