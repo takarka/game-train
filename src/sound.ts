@@ -25,6 +25,13 @@ export function setMuted(m: boolean) {
   if (m) window.speechSynthesis?.cancel();
 }
 
+/** Записи скачиваются сразу, а не после касания: иначе первая фраза не успеет. */
+const files = Object.entries(urls).map(([path, url]) => {
+  const file = fetch(url).then(r => r.arrayBuffer());
+  file.catch(() => { /* сообщит unlock */ });
+  return [path.slice('./audio/'.length, -'.mp3'.length), file] as const;
+});
+
 /** Вызывать из обработчика касания: иначе браузер не разрешит звук. */
 export function unlock() {
   if (ctx) { if (ctx.state !== 'running') void ctx.resume(); return; }
@@ -38,18 +45,30 @@ export function unlock() {
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  const c = ctx, rain = c.createBufferSource(), soft = c.createBiquadFilter();
+  const c = ctx;
+  let rain = c.createBufferSource();
+  const soft = c.createBiquadFilter();
   rain.buffer = noiseBuf;
   rain.loop = true;
   soft.type = 'bandpass'; soft.frequency.value = 1700; soft.Q.value = 0.4;
   rainBus = c.createGain();
-  rainBus.gain.value = rainLevel;
+  rainBus.gain.value = rainLevel * rainGain();
   rain.connect(soft).connect(rainBus).connect(master);
   rain.start();
-  for (const [path, url] of Object.entries(urls)) {
-    const name = path.slice('./audio/'.length, -'.mp3'.length);
-    fetch(url).then(r => r.arrayBuffer()).then(b => c.decodeAudioData(b))
-      .then(b => buffers.set(name, b)).catch(e => console.warn('audio', name, e));
+  for (const [name, file] of files) {
+    file.then(b => c.decodeAudioData(b))
+      .then(b => {
+        buffers.set(name, b);
+        if (name !== 'sfx-rain') return;
+        // Настоящий дождь вместо шума; играет по кругу
+        rain.stop();
+        rain = c.createBufferSource();
+        rain.buffer = b;
+        rain.loop = true;
+        rain.connect(rainBus);
+        rain.start();
+        rainBus.gain.value = rainLevel * rainGain();
+      }).catch(e => console.warn('audio', name, e));
   }
   window.speechSynthesis?.getVoices();
   nextNote = c.currentTime + 1.5;
@@ -60,11 +79,12 @@ document.addEventListener('visibilitychange', () => {
 });
 
 let rainLevel = 0;
+const rainGain = () => buffers.has('sfx-rain') ? 0.45 : 0.09;
 /** Шум дождя, 0..1. */
 export function setRain(k: number) {
-  if (Math.abs(k * 0.09 - rainLevel) < 0.001) return;
-  rainLevel = k * 0.09;
-  if (ctx) rainBus.gain.value = rainLevel;
+  if (Math.abs(k - rainLevel) < 0.01 && k !== 0) return;
+  rainLevel = k;
+  if (ctx) rainBus.gain.value = k * rainGain();
 }
 
 function playBuffer(name: string) {
@@ -228,11 +248,13 @@ export function whistle() {
 }
 export const chug = (loud: number) => noise(0, 0.13, 0.1 * loud, ['bandpass', 500, 250, 1]);
 export function pop() {
+  if (playBuffer('sfx-pop')) return;
   tone({ dur: 0.14, vol: 0.35, freq: [[0, 300], [1, 900]] });
   noise(0, 0.25, 0.15, ['highpass', 2500, 5000]);
 }
-export const boing = () => tone({ dur: 0.3, vol: 0.25, freq: [[0, 220], [0.4, 440], [1, 330]], vibrato: [14, 25] });
+export const boing = () => playBuffer('sfx-boing') ? undefined : tone({ dur: 0.3, vol: 0.25, freq: [[0, 220], [0.4, 440], [1, 330]], vibrato: [14, 25] });
 export function fanfare() {
+  if (playBuffer('sfx-fanfare')) return;
   [523, 659, 784, 1047, 784, 1047].forEach((f, i) =>
     tone({ at: i * 0.14, dur: i === 5 ? 0.7 : 0.16, type: 'triangle', vol: 0.3, freq: [[0, f]] }));
 }
@@ -254,10 +276,11 @@ export function setWinterMusic(on: boolean) {
 }
 /** Дед Мороз: «хо-хо-хо» */
 export function hoho() {
+  if (urlOf('voice-santa')) return 0; // в записи Дед Мороз смеётся сам
   for (const at of [0, 0.32, 0.64]) voice(at, 0.24, [[0, 170], [0.3, 190], [1, 130]], 520, 0.6);
   return 0.95;
 }
-export const firework = () => { noise(0, 0.5, 0.16, ['lowpass', 900, 150]); noise(0.12, 0.6, 0.05, ['highpass', 4000, 6000]); };
+export const firework = () => { if (playBuffer('sfx-firework')) return; noise(0, 0.5, 0.16, ['lowpass', 900, 150]); noise(0.12, 0.6, 0.05, ['highpass', 4000, 6000]); };
 let nextNote = 0, step = 0, key = 1;
 /** У каждого маршрута своя высота мелодии. */
 export const setMusicKey = (k: number) => { key = k; };
