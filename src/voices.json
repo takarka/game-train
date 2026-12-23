@@ -153,6 +153,26 @@
     "seagull": {
       "seconds": 2,
       "prompt": "Seagull cry, cartoon style for toddlers, clean, no background"
+    },
+    "rain": {
+      "seconds": 8,
+      "prompt": "Gentle steady summer rain, soft and calm, seamless loop, no thunder, no music"
+    },
+    "firework": {
+      "seconds": 1.5,
+      "prompt": "Single soft distant firework pop with light sparkle, gentle, not scary, clean"
+    },
+    "fanfare": {
+      "seconds": 2,
+      "prompt": "Short happy victory jingle with glockenspiel and toy trumpet, cartoon style for toddlers, clean, no background"
+    },
+    "pop": {
+      "seconds": 0.5,
+      "prompt": "Soft cute bubble pop, cartoon style for toddlers, clean, no background"
+    },
+    "boing": {
+      "seconds": 0.6,
+      "prompt": "Soft funny spring boing, cartoon style for toddlers, clean, no background"
     }
   }
 }
