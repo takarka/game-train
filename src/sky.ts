@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { blinkBulbs, lightWindows, snowCover } from './kit';
+import { blinkBulbs, lightWindows } from './kit';
+import { U, NOISE, uNoise } from './look';
+import { fogFar, fogNear, Grass, Life, mistMat, ridgeMats } from './nature';
 import { addEye, blink, propGeo } from './models';
 import type { Route } from './routes';
 
@@ -32,6 +34,14 @@ const glowTex = canvasTex(128, 128, g => {
   const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
   r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.4, 'rgba(255,255,255,.35)'); r.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+});
+const rayTex = canvasTex(256, 256, g => {
+  g.translate(128, 128);
+  for (let i = 0; i < 14; i++) {
+    const w = 0.05 + (i % 3) * 0.035, r = 92 + (i * 37) % 34, f = g.createRadialGradient(0, 0, 20, 0, 0, r);
+    f.addColorStop(0, 'rgba(255,255,255,.5)'); f.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = f; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r, i * 0.4488 - w, i * 0.4488 + w); g.fill();
+  }
 });
 const dropTex = canvasTex(32, 64, g => {
   const r = g.createLinearGradient(0, 0, 0, 64);
@@ -77,6 +87,10 @@ export class Sky {
   private rainbow = new THREE.Group();
   private aurora = new THREE.Group();
   private beam: THREE.Mesh;
+  private rays: THREE.Sprite;
+  readonly grass = new Grass();
+  private life: Life;
+  private fresh = true;
   private ray = new THREE.Vector3();
 
   constructor(private scene: THREE.Scene, loco: THREE.Object3D) {
@@ -88,9 +102,22 @@ export class Sky {
     s.shadow.normalBias = 0.05;
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 16), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, depthTest: false,
-      uniforms: { top: { value: new THREE.Color() }, low: { value: new THREE.Color() } },
+      uniforms: { uNoise, top: U.top, low: U.low, uTime: U.time, wisp: { value: 1 }, wispColor: { value: new THREE.Color() }, glow: U.sunColor, sun: U.sunDir },
       vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'uniform vec3 top, low; varying vec3 d; void main() { gl_FragColor = vec4(mix(low, top, smoothstep(0.0, 0.32, normalize(d).y)), 1.0);\n#include <colorspace_fragment>\n}',
+      // Градиент, тёплый ореол у солнца и перистые облака на большой высоте
+      fragmentShader: `uniform vec3 top, low, wispColor, glow, sun; uniform float uTime, wisp; varying vec3 d; ${NOISE}
+        void main() {
+          vec3 n = normalize(d); float y = max(n.y, 0.0);
+          vec3 c = mix(low, top, smoothstep(0.0, 0.34, y));
+          c = mix(c, low * 1.06, exp(-y * 16.0) * 0.6);
+          c += glow * pow(max(dot(n, sun), 0.0), 9.0) * 0.1;
+          vec2 p = n.xz / (y + 0.16) * vec2(1.1, 2.6) + vec2(uTime * 0.012, 0.0);
+          p.x += p.y * 0.5;
+          float f = vnoise(p) * 0.55 + vnoise(p * 2.3 + 4.0) * 0.3 + vnoise(p * 5.1) * 0.15;
+          c = mix(c, wispColor, smoothstep(0.5, 0.78, f) * smoothstep(0.02, 0.16, y) * wisp);
+          gl_FragColor = vec4(c, 1.0);
+          #include <colorspace_fragment>
+        }`,
     }));
     this.dome.renderOrder = -10;
     this.dome.frustumCulled = false;
@@ -107,6 +134,14 @@ export class Sky {
       return halo;
     };
     this.glow = { sun: disc(this.sunFace, 'sun', 0xffe08a, 8), moon: disc(this.moonFace, 'moon', 0x9fb4ff, 7) };
+    // Лучи медленно вращаются за солнцем
+    this.rays = new THREE.Sprite(new THREE.SpriteMaterial({ map: rayTex, color: 0xffe9a8, fog: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.rays.scale.setScalar(17);
+    this.rays.position.z = -1.2;
+    this.rays.raycast = () => {};
+    this.sunFace.add(this.rays);
+    this.life = new Life(scene);
+    scene.add(this.grass.mesh);
     this.eyes = [-1, 1].map(k => addEye(this.sunFace, { p: [k * 0.34, 0.14, 0.52], n: [0, 0, 1], r: 0.2 }));
     for (const e of this.eyes) e.traverse(o => { // глаза солнца не тонут в дымке
       if (o instanceof THREE.Mesh) o.material = new THREE.MeshBasicMaterial({ color: (o.material as THREE.MeshStandardMaterial).color, fog: false });
@@ -143,14 +178,18 @@ export class Sky {
   set shadows(on: boolean) { this.sun.castShadow = on; }
   get dark() { return THREE.MathUtils.smoothstep(this.clock, 0.7, 1.8); }
 
-  setRoute(r: Route, alwaysWinter: boolean) { this.route = r; this.alwaysWinter = alwaysWinter; }
+  setRoute(r: Route, alwaysWinter: boolean) {
+    this.route = r;
+    this.alwaysWinter = alwaysWinter;
+    this.grass.set(r.ground, r.grass[0], r.grass[1], r.peakH === 0);
+  }
   setWeather(w: Weather) {
     if (this.weather === 'rain' && w === 'sunny' && this.time !== 'night') this.rainbowLeft = 16;
     else if (w !== 'sunny') this.rainbowLeft = 0;
     this.weather = w;
   }
   /** Сразу прийти к выбранному состоянию, без плавного перехода. */
-  settle() { this.rainbowLeft = 0; this.ease(1e3); }
+  settle() { this.rainbowLeft = 0; this.ease(1e3); this.fresh = true; }
 
   private ease(dt: number) {
     const to = (from: number, target: number, sec: number) => {
@@ -175,13 +214,35 @@ export class Sky {
     mixMood(u.low.value, 'low', clock, this.route.sky).lerp(grey, cloud * 0.6);
     this.scene.fog!.color.copy(u.low.value);
     this.dome.position.copy(camera.position);
-    snowCover.value = winter;
+    // Снег расходится кругом от паровоза; весной так же отступает к нему
+    if (winter <= 0 || winter >= 1 || this.fresh) U.wave.value.set(mid + 6, midZ, winter >= 1 ? 1e4 : 0);
+    else U.wave.value.z = winter * winter * 170;
+    this.fresh = false;
+    const fog = this.scene.fog as THREE.Fog;
+    fogNear.value = fog.near; fogFar.value = fog.far;
+    U.time.value = now;
+    U.mid.value = mid;
+    U.winter.value = winter;
+    U.storm.value = this.rain;
+    U.level.value = (1 - dark * 0.62) * (1 - cloud * 0.14);
 
     mixMood(this.hemi.color, 'hemi', clock);
     this.hemi.groundColor.set(0xb6d98a).lerp(A.set(0xd5e2f5), winter).lerp(A.set(0xc9a0b8), Math.min(clock, 1) * 0.6).lerp(A.set(0x51609a), dark);
     this.hemi.intensity = mixNum('hemiI', clock) * (1 - cloud * 0.08 - winter * 0.1 * (1 - dark));
     mixMood(this.sun.color, 'sun', clock);
     this.sun.intensity = mixNum('sunI', clock) * (1 - cloud * 0.55);
+    U.rimColor.value.copy(u.low.value).lerp(this.sun.color, 0.45).multiplyScalar(1 - cloud * 0.45);
+    U.sunColor.value.copy(this.sun.color).multiplyScalar((1 - cloud * 0.85) * (1 - dark * 0.45));
+    mixMood(u.wispColor.value, 'cloud', clock);
+    u.wisp.value = (0.75 - dark * 0.45) * (1 - cloud * 0.6);
+    ridgeMats.forEach((m, i) => {
+      const q = m.uniforms;
+      q.c.value.copy(u.low.value).lerp(u.top.value, i ? 0.45 : 0.62).multiplyScalar(i ? 0.92 : 0.8);
+      q.white.value.copy(u.low.value).lerp(A.set(0xffffff), 0.6 * (1 - dark));
+      q.snowline.value = Math.max(this.route.peakH > 16 ? 1 : 0, winter);
+    });
+    mistMat.color.copy(u.low.value).lerp(A.set(0xffffff), 0.5 * (1 - dark));
+    mistMat.opacity = 0.3 + Math.min(clock, 1) * 0.16 + this.rain * 0.2;
     this.sun.position.set(mid + 14 + Math.min(clock, 1) * 8, 30 - Math.min(clock, 1) * 9, 18);
     this.sun.target.position.set(mid, 0, 0);
     mixMood(this.cloudMat.color, 'cloud', clock).lerp(grey, cloud * 0.55).multiplyScalar(0.72);
@@ -208,10 +269,15 @@ export class Sky {
     const eve = THREE.MathUtils.smoothstep(clock, 0, 1), gone = THREE.MathUtils.smoothstep(clock, 1, 1.6);
     place(this.sunFace, (1 - eve * (camera.aspect < 0.8 ? 0.1 : 0.22)) * (1 - gone) * hide, 0.52);
     place(this.moonFace, THREE.MathUtils.smoothstep(clock, 1.35, 2) * hide, 0.52);
-    this.glow.sun.material.opacity = (0.75 + Math.sin(now * 2) * 0.12) * (1 - cloud * 0.8);
+    this.glow.sun.material.opacity = (0.42 + Math.sin(now * 2) * 0.07) * (1 - cloud * 0.8);
     this.glow.moon.material.opacity = 0.65 * (1 - cloud * 0.6);
     this.glow.sun.material.color.set(0xffe08a).lerp(A.set(0xff8a4a), eve);
     blink(this.eyes, now, 0.8);
+    this.rays.material.rotation = now * 0.05;
+    this.rays.material.opacity = 0.17 * (1 - cloud);
+    const lamp = this.sunFace.visible && clock < 1.5 ? this.sunFace : this.moonFace;
+    U.sunDir.value.copy(lamp.position).sub(camera.position).normalize();
+    this.life.update(now, mid, (1 - dark) * (1 - this.rain) * (1 - this.snow), (1 - dark) * (1 - winter) * (1 - this.rain), u.low.value);
 
     this.stars.position.copy(camera.position);
     this.fade(this.stars, dark * (1 - cloud * 0.75) * (0.85 + Math.sin(now * 3) * 0.15));

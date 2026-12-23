@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { ballGeo, glossy, group, snowy } from './kit';
+import { ballGeo, glossy, group } from './kit';
+import { look } from './look';
 import bin from './models/models.bin?url&inline';
 import info from './models/models.json';
 
@@ -38,14 +39,16 @@ function geometry(p: Part) {
 export const propGeo = (id: PropId) => geometry(info.props[id]);
 
 // Гладкий «виниловый» материал с мягкими отражениями
-const skin = new THREE.MeshStandardMaterial({ color: 0xf7f6f6, vertexColors: true, roughness: 0.4, envMapIntensity: 0.22 });
+const skin = look(new THREE.MeshStandardMaterial({ color: 0xf7f6f6, vertexColors: true, roughness: 0.52, envMapIntensity: 0.22 }), { rim: 0.6 });
 const gloss = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.08, envMapIntensity: 0.6 });
 const eyeWhite = gloss(0xffffff), eyeDark = gloss(0x21130f), eyeIris = gloss(0x7a4526);
 const shine = new THREE.MeshBasicMaterial({ color: 0xffffff });
-/** Предметы пейзажа: их много, поэтому материал проще. */
 /** Для подарков, Деда Мороза и леденцов: снег на них не ложится. */
-export const toyMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-export const propMat = snowy(new THREE.MeshLambertMaterial({ vertexColors: true }));
+export const toyMat = look(new THREE.MeshLambertMaterial({ vertexColors: true }), { rim: 0.4 });
+/** Предметы пейзажа: их много, поэтому материал проще. */
+export const propMat = look(new THREE.MeshLambertMaterial({ vertexColors: true }), { snow: true, rim: 0.4 });
+/** Деревья и цветы: то же, но качаются на ветру. */
+export const leafMat = look(new THREE.MeshLambertMaterial({ vertexColors: true }), { snow: true, rim: 0.5, sway: true });
 
 /** Один раз до первой отрисовки: отражения для материалов. */
 export function initModels(renderer: THREE.WebGLRenderer) {

@@ -1,18 +1,12 @@
 import * as THREE from 'three';
-import { add, bake, ball, ballGeo, boxGeo, bulbs, cylGeo, dryMat, group, LAMP, mat, plainBoxGeo } from './kit';
-import { propGeo, propMat, toyMat, type PropId } from './models';
+import { add, bake, ball, ballGeo, boxGeo, bulbs, cylGeo, dryMat, group, LAMP, plainBoxGeo, mat } from './kit';
+import { leafMat, propGeo, propMat, toyMat, type PropId } from './models';
 import { ROUTES, type RouteId } from './routes';
+import { look } from './look';
+import { disposeWater, farTree, farTreeMat, mist, ridges, water } from './nature';
+import { LENGTH, RIVER, SIGNAL_X, trackYaw, trackZ } from './track';
 
-export const LENGTH = 420;   // путь от станции А (x = 0) до станции Б
-export const SIGNAL_X = LENGTH - 42;
-const X0 = -80, X1 = LENGTH + 90, RIVER = 205;
-
-/** Плавные изгибы дороги; у станций путь прямой. */
-export function trackZ(x: number) {
-  const k = THREE.MathUtils.smoothstep(x, 25, 70) * (1 - THREE.MathUtils.smoothstep(x, LENGTH - 85, LENGTH - 35));
-  return Math.sin(x * 0.045) * 4 * k;
-}
-export const trackYaw = (x: number) => -Math.atan2(trackZ(x + 0.2) - trackZ(x - 0.2), 0.4);
+const X0 = -80, X1 = LENGTH + 90;
 
 function rng(seed: number) {
   return () => {
@@ -58,6 +52,10 @@ function prop(root: THREE.Object3D, id: PropId, x: number, z: number, s = 1, ry 
   root.add(m);
   return m;
 }
+
+const SWAYS = /^(tree|fir|palm|flower|fern|bush)/;
+const groundMat = look(new THREE.MeshLambertMaterial(), { snow: true, ground: 0.5 });
+const hillMat = look(new THREE.MeshLambertMaterial(), { snow: true, ground: 0.45 });
 
 function station(root: THREE.Object3D, x: number, roof: number, key: string) {
   const g = group(root, x);
@@ -210,17 +208,20 @@ export interface World {
   clouds: THREE.Object3D[]; signal: { red: THREE.Mesh; green: THREE.Mesh };
   spin: THREE.Object3D[]; turn: THREE.Object3D[]; bob: THREE.Object3D[];
   extra: THREE.Object3D[]; // тучи пасмурной погоды
+  water: THREE.Mesh[]; mist: THREE.Sprite[]; ridge: THREE.Group;
   decor: THREE.Group; santa: THREE.Object3D; // новогоднее, видно только зимой
 }
 
 export function disposeWorld(w: World) {
   w.root.removeFromParent();
+  for (const m of w.water) disposeWater(m);
+  for (const m of w.ridge.children) (m as THREE.Mesh).geometry.dispose();
   w.root.traverse(o => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
 }
 
 export function buildWorld(scene: THREE.Scene, id: RouteId, cloudMat: THREE.Material): World {
   const R = ROUTES[id], root = group(scene);
-  const w: World = { root, clouds: [], signal: null!, spin: [], turn: [], bob: [], extra: [], decor: group(root), santa: null! };
+  const w: World = { root, clouds: [], signal: null!, spin: [], turn: [], bob: [], extra: [], water: [], mist: [], ridge: group(root), decor: group(root), santa: null! };
 
   const r = rng(7), between = (a: number, b: number) => a + r() * (b - a), any = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
   const cx = (X0 + X1) / 2, len = X1 - X0;
@@ -232,15 +233,20 @@ export function buildWorld(scene: THREE.Scene, id: RouteId, cloudMat: THREE.Mate
     m.receiveShadow = true;
     root.add(m);
   };
-  flat(len + 500, 600, R.ground, cx, 0, 0);
+  groundMat.color.set(R.ground);
+  flat(len + 500, 600, R.ground, cx, 0, 0, groundMat);
   const sea = id === 'sea';
   if (sea) {
-    flat(len + 500, 0.9, 0xffffff, cx, 0.05, -20.4);
-    flat(len + 500, 280, R.water, cx, 0.04, -160.5, dryMat(R.water));
+    w.water.push(water('sea', R.water, len + 500, 280, cx, 0.04, -160.5));
   }
   // Река и мост
-  flat(16.4, sea ? 100 : 160, 0xffffff, RIVER, 0.02, sea ? 29.5 : 20);
-  flat(15, sea ? 100 : 160, R.water, RIVER, 0.03, sea ? 29.5 : 20, dryMat(R.water));
+  w.water.push(water('river', R.water, 15, sea ? 100 : 160, RIVER, 0.03, sea ? 29.5 : 20));
+  root.add(...w.water);
+  for (let i = 0; i < 7; i++) w.mist.push(mist(root, RIVER + between(-6, 6), 10 - i * 9, between(15, 22), between(2.6, 4)));
+  if (!sea) {
+    ridges(w.ridge, X0, X1, R.peaks, R.peakH);
+    for (let x = X0; x < X1; x += 24) w.mist.push(mist(root, x + between(-6, 6), between(-44, -38), between(30, 44), between(4, 6)));
+  }
   bridge(root, `bridge`);
 
   // Рельсы и шпалы
@@ -265,7 +271,19 @@ export function buildWorld(scene: THREE.Scene, id: RouteId, cloudMat: THREE.Mate
   const hills: Item[] = [];
   for (let x = X0 - 60; x < X1 + 60; x += sea ? 55 : 16)
     hills.push({ x: x + between(-6, 6), y: -4, z: between(-75, -48) - (sea ? 25 : 0), s: [between(16, 28), between(8, 12.5) * (sea ? 1.05 : 1), 15], c: any(R.hills) });
-  instances(root, ballGeo(), mat(0xfffffe), hills, false);
+  instances(root, ballGeo(), hillMat, hills, false);
+  // Лес на холмах: сразу видно, какие они большие
+  const wood: Item[] = [], fir = R.trees[0].startsWith('fir');
+  for (const h of hills) {
+    const [a, b, c] = h.s as [number, number, number];
+    for (let i = 0; i < (sea ? 5 : 11); i++) {
+      const u = between(-0.8, 0.8), q = between(0.05, 0.75), top = 1 - u * u - q * q;
+      if (top < 0.12) continue;
+      const size = between(0.8, 1.5);
+      wood.push({ x: h.x + u * a, y: h.y! + Math.sqrt(top) * b - 0.3, z: h.z + q * c, s: [size, size * between(0.95, 1.25), size], c: any(R.woods) });
+    }
+  }
+  instances(root, fir ? farTree.fir : farTree.round, farTreeMat, wood, false);
 
   for (let x = X0; x < X1; x += R.treeStep) {
     const z = between(...R.treeZ), px = x + between(-1, 1);
@@ -275,6 +293,8 @@ export function buildWorld(scene: THREE.Scene, id: RouteId, cloudMat: THREE.Mate
   for (const k of R.small) for (let i = 0; i < k.count; i++) {
     const x = between(X0, X1), front = r() < 0.65;
     if (nearStation(x) || inRiver(x)) continue;
+    // Цветы растут семейками
+    if (k.id === 'flower') for (let j = 0; j < 2; j++) put(k.id, { x: x + between(-1.1, 1.1), z: trackZ(x) + (front ? between(3.6, 13) : -between(3.4, 7)), s: (k.size ?? 1) * between(0.55, 0.95), ry: between(0, 6.3), c: any(k.tints!) });
     put(k.id, { x, z: trackZ(x) + (front ? between(3.3, 14) : -between(3, 7)), s: (k.size ?? 1) * between(0.7, 1.25), ry: between(0, 6.3), c: k.tints && any(k.tints) });
   }
   for (let x = 24; x < LENGTH - 24; x += between(4, 9)) {
@@ -283,7 +303,7 @@ export function buildWorld(scene: THREE.Scene, id: RouteId, cloudMat: THREE.Mate
     put(p, { x, z: trackZ(x) - between(tall ? 6.5 : 4.8, 9), s: between(0.8, 1.2), ry: between(-0.5, 0.5) });
   }
   const NO_SHADOW: PropId[] = ['flower', 'starfish', 'shell', 'fern'];
-  for (const [p, items] of byProp) instances(root, propGeo(p), propMat, items, !NO_SHADOW.includes(p));
+  for (const [p, items] of byProp) instances(root, propGeo(p), SWAYS.test(p) ? leafMat : propMat, items, !NO_SHADOW.includes(p));
 
   if (id === 'farm') {
     const posts: Item[] = [], bars: Item[] = [];
@@ -369,6 +389,7 @@ function decorate(w: World, north: boolean) {
 
 export function updateWorld(w: World, time: number, dt: number, cloud: number) {
   for (const d of w.extra) { d.visible = cloud > 0.02; d.scale.setScalar(d.userData.size * cloud); }
+  for (const [i, m] of w.mist.entries()) m.position.x = m.userData.x + Math.sin(time * 0.13 + i * 1.9) * 3;
   for (const m of w.spin) m.rotation.z -= dt * 0.8;
   for (const m of w.turn) m.rotation.y += dt * 0.9;
   w.bob.forEach((b, i) => { b.position.y = Math.sin(time * 1.4 + i) * 0.18; b.rotation.z = Math.sin(time * 1.1 + i * 2) * 0.06; });

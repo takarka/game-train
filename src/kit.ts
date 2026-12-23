@@ -1,25 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { look } from './look';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 // Геометрии и материалы общие: новые поездки не копят память видеокарты.
 const mats = new Map<number, THREE.MeshLambertMaterial>();
 const geos = new Map<string, THREE.BufferGeometry>();
 
-/** Сколько снега лежит на мире: 0 — лето, 1 — зима. Белит всё, что смотрит вверх. */
-export const snowCover = { value: 0 };
-export function snowy<T extends THREE.Material>(m: T): T {
-  m.onBeforeCompile = s => {
-    s.uniforms.snowCover = snowCover;
-    s.fragmentShader = s.fragmentShader
-      .replace('void main() {', 'uniform float snowCover;\nvoid main() {')
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        float up = dot(normalize(vNormal), (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.94, 1.0), smoothstep(0.25, 0.7, up) * snowCover);`);
-  };
-  m.customProgramCacheKey = () => 'snowy';
-  return m;
-}
 const plainMats = new Map<number, THREE.MeshLambertMaterial>();
 /** Материал, на который снег не ложится: рельсы, вода. */
 export function dryMat(color: number) {
@@ -42,7 +29,7 @@ export function bulbs(parent: THREE.Object3D, key: string, points: [number, numb
 }
 export function mat(color: number) {
   let m = mats.get(color);
-  if (!m) mats.set(color, m = snowy(new THREE.MeshLambertMaterial({ color })));
+  if (!m) mats.set(color, m = look(new THREE.MeshLambertMaterial({ color }), { snow: true }));
   return m;
 }
 /** Окна и фонари: ночью светятся тёплым. */
@@ -56,7 +43,7 @@ export const glossy = { env: null as THREE.Texture | null };
 const glossMats = new Map<number, THREE.MeshStandardMaterial>();
 function glossMat(color: number) {
   let m = glossMats.get(color);
-  if (!m) glossMats.set(color, m = new THREE.MeshStandardMaterial({ color, roughness: 0.4, envMap: glossy.env, envMapIntensity: 0.22 }));
+  if (!m) glossMats.set(color, m = look(new THREE.MeshStandardMaterial({ color, roughness: 0.42, envMap: glossy.env, envMapIntensity: 0.24 }), { rim: 0.55 }));
   return m;
 }
 function geo(key: string, make: () => THREE.BufferGeometry) {

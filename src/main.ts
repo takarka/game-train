@@ -8,7 +8,9 @@ import { ICONS } from './icons';
 import * as sound from './sound';
 import { read, write } from './storage';
 import { HAY_TOP, HIDE_Z, makeLoco, makeWagon, WAGON_GAP, type Car, type Wagon } from './train';
-import { buildWorld, disposeWorld, LENGTH, SIGNAL_X, trackYaw, trackZ, updateWorld, type World } from './world';
+import { mirrorOff } from './nature';
+import { LENGTH, SIGNAL_X, trackYaw, trackZ } from './track';
+import { buildWorld, disposeWorld, updateWorld, type World } from './world';
 
 const BASE_SPEED = 4.6, BRAKE = 3;
 const PLATFORM_Y = 0.5;
@@ -89,7 +91,8 @@ function newTrip() {
   sky.settle();
   drawSkies();
   s = trainLen() / 2;
-  v = 0;
+  v = lag = slowV = 0;
+  closeUp = 1;
   phase = 'ready';
   $('stars').innerHTML = wagons.map(() =>
     '<svg viewBox="0 0 24 24"><path d="m12 2.500 3 6.200 6.800.9-5 4.700 1.300 6.700L12 17.700 5.900 21l1.300-6.700-5-4.700 6.800-.9z"/></svg>').join('');
@@ -97,22 +100,26 @@ function newTrip() {
   placeTrain();
 }
 
-// ---------- Слабые устройства: снижаем чёткость, затем отключаем тени ----------
-let maxRatio = 2, slowFrames = 0, frames = 0;
+// ---------- Слабые устройства: снижаем чёткость, затем убираем отражение, часть травы и тени ----------
+let tier = 0, maxRatio = 2, slowFrames = 0, frames = 0;
 function adaptQuality(ms: number) {
   if (ms > 250) return; // вкладка была скрыта или строился новый маршрут
   frames++;
   if (ms > 30) slowFrames++;
-  if (frames < 120) return;
-  if (slowFrames > 70) {
+  if (frames < 60) return;
+  if (slowFrames > 35) {
     if (maxRatio > 1 && devicePixelRatio > 1) { maxRatio = Math.max(1, Math.min(devicePixelRatio, maxRatio) - 0.5); fitCamera(); }
+    else if (tier++ === 0) mirrorOff();
+    else if (tier === 2) sky.grass.thin();
     else sky.shadows = false;
   }
   frames = slowFrames = 0;
 }
 
 // ---------- Камера: весь поезд всегда в кадре ----------
-const camOffset = new THREE.Vector3(), camTarget = new THREE.Vector3();
+const camOffset = new THREE.Vector3(), camTarget = new THREE.Vector3(), heroAt = new THREE.Vector3(), lookAt = new THREE.Vector3();
+let closeUp = 1, lag = 0, slowV = 0; // 1 — паровоз крупно, 0 — весь поезд
+const easeInOut = (k: number) => k * k * (3 - 2 * k);
 let lookY = 2;
 function fitCamera() {
   const w = innerWidth, h = innerHeight;
@@ -136,7 +143,7 @@ function fitCamera() {
     let ok = true;
     for (const x of [-half, half]) for (const y of [0, 4.4]) for (const z of [-1.2, 1.2]) {
       p.set(x, y, z).project(camera);
-      if (Math.abs(p.x) > 0.93 || p.y > 0.72 || p.y < -0.86) ok = false;
+      if (Math.abs(p.x) > THREE.MathUtils.lerp(0.93, 0.86, k) || p.y > 0.72 || p.y < -0.86) ok = false;
     }
     if (ok) hi = d; else lo = d;
   }
@@ -155,15 +162,41 @@ function placeTrain() {
   }
   const mid = s - trainLen() / 2;
   camTarget.set(mid, lookY, trackZ(mid) * 0.8);
-  camera.position.copy(camTarget).add(camOffset);
-  camera.lookAt(camTarget);
+  // Камера как у живого оператора: крупный план вначале, отставание при разгоне, лёгкое дыхание
+  const near = easeInOut(closeUp), k = 1 - near * 0.52;
+  heroAt.copy(loco.root.position).setY(lookY);
+  lookAt.copy(camTarget).lerp(heroAt, near);
+  lookAt.x -= lag;
+  lookAt.y += Math.sin(time * 0.6) * 0.05;
+  camera.position.copy(camOffset).multiplyScalar(k);
+  camera.position.x += Math.sin(time * 0.37) * 0.22 + near * 3;
+  camera.position.y += Math.sin(time * 0.53) * 0.1 - near * 0.8;
+  camera.position.add(lookAt);
+  camera.lookAt(lookAt);
   camera.updateMatrixWorld();
 }
 
 // ---------- Частицы ----------
-interface Bit { m: THREE.Mesh; v: THREE.Vector3; life: number; max: number; g: number; size: number }
+interface Bit { m: THREE.Mesh | THREE.Sprite; v: THREE.Vector3; life: number; max: number; g: number; size: number }
 const bits: Bit[] = [];
-const confettiGeo = boxGeo(1, 0.15, 0.6, 0.05), smokeMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
+/** Клуб пара: белый верх, голубая тень снизу, мягкий край. */
+function steamTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const blob = (x: number, y: number, r: number, color: string) => {
+    const f = g.createRadialGradient(x, y, r * 0.45, x, y, r);
+    f.addColorStop(0, `rgba(${color},1)`); f.addColorStop(1, `rgba(${color},0)`);
+    g.fillStyle = f; g.fillRect(0, 0, 128, 128);
+  };
+  const lumps = [[44, 70, 34], [84, 72, 34], [64, 50, 38], [36, 54, 26], [92, 52, 27], [64, 84, 32]];
+  for (const [x, y, r] of lumps) blob(x, y, r, '196,214,234');
+  for (const [x, y, r] of lumps) blob(x - 3, y - 8, r * 0.82, '255,255,255');
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const confettiGeo = boxGeo(1, 0.15, 0.6, 0.05), smokeMat = new THREE.SpriteMaterial({ map: steamTexture(), transparent: true, depthWrite: false });
 const bitMats = [0xe2452f, 0xffc928, 0x4fb45a, 0x3b8fd9, 0xb57bee, 0xf0c64a].map(color => new THREE.MeshLambertMaterial({ color }));
 function burst(at: THREE.Vector3, n: number, hay = false, power = 5) {
   bitMats[5].color.set(ROUTES[save.route].fill.color);
@@ -176,19 +209,27 @@ function burst(at: THREE.Vector3, n: number, hay = false, power = 5) {
 }
 function spawn(b: Bit) { b.m.scale.setScalar(b.size); scene.add(b.m); bits.push(b); }
 function puff() {
-  const m = new THREE.Mesh(ballGeo(), smokeMat);
+  const m = new THREE.Sprite(smokeMat.clone());
+  m.material.color.copy(sky.cloudMat.color).multiplyScalar(1.38);
+  m.material.rotation = Math.random() * 0.8 - 0.4;
+  m.userData.spin = Math.random() - 0.5;
+  m.raycast = () => {};
   loco.chimney.getWorldPosition(m.position);
-  spawn({ m, v: new THREE.Vector3(v * 0.35, 1.8, -0.4), life: 0, max: 1.6, g: -0.3, size: 0.25 });
+  spawn({ m, v: new THREE.Vector3(v * 0.3, 1.9, -0.4), life: 0, max: 2.4, g: 0.35, size: 0.7 });
 }
 function updateBits(dt: number) {
   for (let i = bits.length - 1; i >= 0; i--) {
     const b = bits[i];
     b.life += dt;
-    if (b.life > b.max) { scene.remove(b.m); bits.splice(i, 1); continue; }
+    if (b.life > b.max) { scene.remove(b.m); if (b.m instanceof THREE.Sprite) b.m.material.dispose(); bits.splice(i, 1); continue; }
     b.v.y -= b.g * dt;
     b.m.position.addScaledVector(b.v, dt);
     const k = b.life / b.max;
-    if (b.g < 0) b.m.scale.setScalar(b.size + Math.sin(k * Math.PI) * 0.6);
+    if (b.m instanceof THREE.Sprite) {
+      b.m.scale.setScalar(b.size + (1 - (1 - k) ** 2) * 2.4);
+      b.m.material.opacity = Math.min(1, k * 8) * (1 - k) ** 0.8 * 0.95;
+      b.m.material.rotation += b.m.userData.spin * dt;
+    }
     else { b.m.rotation.x += dt * 9; b.m.rotation.z += dt * 7; b.m.scale.setScalar(b.size * Math.min(1, (1 - k) * 3)); }
   }
 }
@@ -559,9 +600,13 @@ function update(dt: number) {
   if (smokeIn < 0) { smokeIn = 0.45; puff(); }
 
   if (phase === 'ride') turnSky();
+  if (phase !== 'ready') closeUp = Math.max(0, closeUp - dt / 2.6);
+  slowV += (v - slowV) * Math.min(1, dt * 0.9);
+  lag = (v - slowV) * 0.35;
   updateTweens(dt);
   placeTrain();
   sky.update(dt, time, camera, camTarget.x, camTarget.z);
+  world.ridge.position.x = camTarget.x * 0.55; // далёкие горы почти не сдвигаются
   sound.setRain(sky.rain);
   updateWinter();
   for (const c of cars()) {
@@ -573,6 +618,8 @@ function update(dt: number) {
     blink(a.eyes, time, w.index);
     if (w.state === 'found') {
       a.head.rotation.z = Math.sin(time * 4 + w.index) * 0.12;
+      const breath = Math.sin(time * 2.6 + w.index * 1.3) * 0.018;
+      a.body.scale.set(1 + breath, 1 - breath * 0.6, 1 + breath);
       if (!w.busy && phase === 'ride') a.root.position.y = STAND + Math.abs(Math.sin(time * 4 + w.index)) * 0.16;
     } else if (w.state === 'heard') a.head.rotation.y = Math.sin(time * 2.5) * 0.3;
   }
