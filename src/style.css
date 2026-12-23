@@ -13,10 +13,11 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 #map { left: calc(12px + env(safe-area-inset-left)); }
 #map .line { fill: none; }
 #mute { right: calc(12px + env(safe-area-inset-right)); }
+#lang { right: calc(12px + env(safe-area-inset-right)); font: 800 17px/1 system-ui, -apple-system, sans-serif; letter-spacing: .02em; }
 #weather { left: calc(12px + env(safe-area-inset-left)); }
-#mute, #map, #weather { position: fixed; z-index: 3; width: 52px; height: 52px; opacity: .85;
+#mute, #lang, #map, #weather { position: fixed; z-index: 3; width: 52px; height: 52px; opacity: .85;
   top: calc(12px + env(safe-area-inset-top)); }
-#map + #weather { top: calc(74px + env(safe-area-inset-top)); }
+#map + #weather, #mute + #lang { top: calc(74px + env(safe-area-inset-top)); }
 #weather svg { width: 74%; stroke: none; }
 #skies { position: fixed; z-index: 1; left: calc(74px + env(safe-area-inset-left)); top: calc(68px + env(safe-area-inset-top));
   display: grid; gap: 8px; padding: 8px; border-radius: 40px; background: #ffffffc9; animation: fade .2s; }

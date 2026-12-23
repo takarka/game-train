@@ -445,7 +445,7 @@ function drawAlbum(route: RouteId) {
     img.src = portrait(renderer, id);
     img.alt = '';
     b.className = got ? 'card' : 'card locked';
-    b.setAttribute('aria-label', got ? sound.lineOf(id) : 'Ещё не найден');
+    b.setAttribute('aria-label', got ? sound.lineOf(id) : (sound.getLang() === 'kk' ? 'Әлі табылған жоқ' : 'Ещё не найден'));
     b.append(img);
     b.onclick = () => {
       clearTimeout(autoNext);
@@ -510,6 +510,33 @@ const mute = $('mute');
 const drawMute = () => mute.classList.toggle('muted', sound.isMuted());
 mute.onclick = () => { sound.setMuted(!sound.isMuted()); drawMute(); };
 drawMute();
+
+const langBtn = $('lang');
+const UI_TEXT = {
+  ru: { title: 'Паровозик и зверята', game: 'Игра: паровозик везёт зверят', map: 'Карта и альбом', weather: 'Погода и время суток', mute: 'Звук', next: 'Поехали ещё', lang: 'Переключить язык на казахский' },
+  kk: { title: 'Пойыз бен жануарлар', game: 'Ойын: пойыз жануарларды апара жатыр', map: 'Карта және альбом', weather: 'Ауа райы мен тәулік уақыты', mute: 'Дыбыс', next: 'Тағы барайық', lang: 'Тілді орыс тіліне ауыстыру' },
+} as const;
+function drawLang() {
+  const l = sound.getLang(), t = UI_TEXT[l];
+  document.documentElement.lang = l;
+  document.title = t.title;
+  langBtn.textContent = l === 'kk' ? 'KZ' : 'RU';
+  $('game').setAttribute('aria-label', t.game);
+  $('map').setAttribute('aria-label', t.map);
+  $('weather').setAttribute('aria-label', t.weather);
+  $('mute').setAttribute('aria-label', t.mute);
+  $('next').setAttribute('aria-label', t.next);
+  langBtn.setAttribute('aria-label', t.lang);
+}
+langBtn.onclick = () => {
+  sound.unlock();
+  sound.pop();
+  sound.setLang(sound.getLang() === 'ru' ? 'kk' : 'ru');
+  drawLang();
+  drawSkies();
+  if (albumOpen()) drawAlbum(save.route);
+};
+drawLang();
 
 // ---------- Касания ----------
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tmp = new THREE.Vector3();

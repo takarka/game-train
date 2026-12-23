@@ -3,20 +3,31 @@ import type { AnimalId } from './animals';
 import { read, write } from './storage';
 
 export type VoiceId = keyof typeof data.voice;
+export type Lang = 'ru' | 'kk';
 
-// Файлы ElevenLabs подхватываются сами: voice-cow.mp3, sfx-cow.mp3 и т. д.
+// Файлы ElevenLabs подхватываются сами: voice-cow.mp3, voice-kk-cow.mp3, sfx-cow.mp3 и т. д.
 // Пока файла нет, играет временный звук: синтезатор или голос браузера.
 const urls = import.meta.glob<string>('./audio/*.mp3', { eager: true, query: '?url', import: 'default' });
 const urlOf = (name: string) => urls[`./audio/${name}.mp3`];
+const voiceKey = (id: VoiceId) => (lang === 'kk' ? `voice-kk-${id}` : `voice-${id}`);
 
 let ctx: AudioContext | undefined;
 let master: GainNode, musicBus: GainNode, rainBus: GainNode, noiseBuf: AudioBuffer;
 let muted = read('train.muted') === '1';
+let lang: Lang = read('train.lang') === 'kk' ? 'kk' : 'ru';
 const buffers = new Map<string, AudioBuffer>();
 let voiceSrc: AudioBufferSourceNode | undefined;
 let voiceTimer = 0;
 
-export const lineOf = (id: VoiceId) => data.voice[id];
+export const getLang = (): Lang => lang;
+export function setLang(next: Lang) {
+  lang = next;
+  write('train.lang', next);
+  clearTimeout(voiceTimer);
+  try { voiceSrc?.stop(); } catch { /* уже закончился */ }
+  window.speechSynthesis?.cancel();
+}
+export const lineOf = (id: VoiceId) => (lang === 'kk' ? data.voice_kk[id] : data.voice[id]);
 export const isMuted = () => muted;
 export function setMuted(m: boolean) {
   muted = m;
@@ -37,8 +48,14 @@ export function unlock() {
   if (ctx) { if (ctx.state !== 'running') void ctx.resume(); return; }
   ctx = new AudioContext();
   master = ctx.createGain();
-  master.gain.value = muted ? 0 : 0.8;
-  master.connect(ctx.destination);
+  master.gain.value = muted ? 0 : 0.85;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -10;
+  comp.knee.value = 12;
+  comp.ratio.value = 4;
+  comp.attack.value = 0.005;
+  comp.release.value = 0.12;
+  master.connect(comp).connect(ctx.destination);
   musicBus = ctx.createGain();
   musicBus.gain.value = 0.5;
   musicBus.connect(master);
@@ -59,6 +76,7 @@ export function unlock() {
     file.then(b => c.decodeAudioData(b))
       .then(b => {
         buffers.set(name, b);
+        if (name === 'music-road' || name === 'music-winter') syncMusic();
         if (name !== 'sfx-rain') return;
         // Настоящий дождь вместо шума; играет по кругу
         rain.stop();
@@ -87,12 +105,18 @@ export function setRain(k: number) {
   if (ctx) rainBus.gain.value = k * rainGain();
 }
 
-function playBuffer(name: string) {
+function playBuffer(name: string, gain = 1) {
   const b = buffers.get(name);
   if (!ctx || !b) return;
   const s = ctx.createBufferSource();
   s.buffer = b;
-  s.connect(master);
+  if (gain === 1) {
+    s.connect(master);
+  } else {
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    s.connect(g).connect(master);
+  }
   s.start();
   return s;
 }
@@ -104,16 +128,21 @@ export function say(id: VoiceId, delay = 0) {
     try { voiceSrc?.stop(); } catch { /* уже закончился */ }
     window.speechSynthesis?.cancel();
     if (muted || document.hidden) return;
-    const name = `voice-${id}`;
-    if (urlOf(name)) { voiceSrc = playBuffer(name); return; }
+    const name = voiceKey(id);
+    if (urlOf(name)) {
+      voiceSrc = playBuffer(name, lang === 'kk' ? 2.1 : 1.25);
+      if (voiceSrc?.buffer) duckMusic(voiceSrc.buffer.duration + 0.15);
+      return;
+    }
     const synth = window.speechSynthesis;
     if (!synth) return;
     const all = synth.getVoices();
-    const ru = all.find(v => v.lang.toLowerCase().startsWith('ru'));
-    if (all.length && !ru) return; // чужой голос прочитает русский текст неразборчиво
-    const u = new SpeechSynthesisUtterance(data.voice[id]);
-    u.lang = 'ru-RU';
-    if (ru) u.voice = ru;
+    const prefix = lang === 'kk' ? 'kk' : 'ru';
+    const v = all.find(x => x.lang.toLowerCase().startsWith(prefix));
+    if (all.length && !v) return; // чужой голос прочитает текст неразборчиво
+    const u = new SpeechSynthesisUtterance(lineOf(id));
+    u.lang = lang === 'kk' ? 'kk-KZ' : 'ru-RU';
+    if (v) u.voice = v;
     u.pitch = 1.35;
     u.rate = 0.95;
     synth.speak(u);
@@ -239,7 +268,9 @@ const synthAnimal: Record<AnimalId, () => number> = {
 /** Голос животного. Возвращает длительность, чтобы диктор не говорил поверх. */
 export function animalSound(id: AnimalId) {
   if (!ctx) return 0;
-  return playBuffer(`sfx-${id}`)?.buffer?.duration ?? synthAnimal[id]();
+  const s = playBuffer(`sfx-${id}`);
+  if (s?.buffer) { duckMusic(s.buffer.duration + 0.1); return s.buffer.duration; }
+  return synthAnimal[id]();
 }
 export function whistle() {
   if (playBuffer('sfx-whistle')) return;
@@ -270,13 +301,57 @@ const TUNES = {
   },
 };
 let tune = TUNES.road;
+let winterMusic = false;
+let musicSrc: AudioBufferSourceNode | undefined;
+let musicName = '';
+let duckTimer = 0;
+const MUSIC_VOL = 0.2;
+const DUCK_VOL = 0.05;
+
+function syncMusic() {
+  if (!ctx) return;
+  const want = winterMusic ? 'music-winter' : 'music-road';
+  const b = buffers.get(want);
+  if (b) {
+    if (musicSrc && musicName === want) return;
+    try { musicSrc?.stop(); } catch { /* уже остановлен */ }
+    const s = ctx.createBufferSource();
+    s.buffer = b;
+    s.loop = true;
+    s.connect(musicBus);
+    s.start();
+    musicSrc = s;
+    musicName = want;
+    musicBus.gain.setTargetAtTime(duckTimer ? DUCK_VOL : MUSIC_VOL, ctx.currentTime, 0.15);
+  } else {
+    if (musicSrc) {
+      try { musicSrc.stop(); } catch { /* уже остановлен */ }
+      musicSrc = undefined;
+      musicName = '';
+    }
+    musicBus.gain.setTargetAtTime(0.5, ctx.currentTime, 0.15);
+  }
+}
+
+function duckMusic(seconds: number) {
+  if (!ctx || !musicSrc) return;
+  musicBus.gain.setTargetAtTime(DUCK_VOL, ctx.currentTime, 0.08);
+  clearTimeout(duckTimer);
+  duckTimer = window.setTimeout(() => {
+    duckTimer = 0;
+    if (ctx && musicSrc) musicBus.gain.setTargetAtTime(MUSIC_VOL, ctx.currentTime, 0.25);
+  }, seconds * 1000);
+}
+
 export function setWinterMusic(on: boolean) {
+  winterMusic = on;
   const t = on ? TUNES.winter : TUNES.road;
   if (t !== tune) { tune = t; step = 0; }
+  syncMusic();
 }
 /** Дед Мороз: «хо-хо-хо» */
 export function hoho() {
-  if (urlOf('voice-santa')) return 0; // в записи Дед Мороз смеётся сам
+  if (urlOf(voiceKey('santa'))) return 0; // в записи Дед Мороз смеётся сам
   for (const at of [0, 0.32, 0.64]) voice(at, 0.24, [[0, 170], [0.3, 190], [1, 130]], 520, 0.6);
   return 0.95;
 }
@@ -285,7 +360,7 @@ let nextNote = 0, step = 0, key = 1;
 /** У каждого маршрута своя высота мелодии. */
 export const setMusicKey = (k: number) => { key = k; };
 function scheduleMusic() {
-  if (!ctx || ctx.state !== 'running') return;
+  if (!ctx || ctx.state !== 'running' || musicSrc) return;
   if (nextNote < ctx.currentTime) nextNote = ctx.currentTime + 0.05;
   while (nextNote < ctx.currentTime + 0.25) {
     const at = nextNote - ctx.currentTime, { melody, bass } = tune, m = melody[step % melody.length];
