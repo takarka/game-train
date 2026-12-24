@@ -13,7 +13,7 @@
 ```sh
 npm install
 npm run dev      # разработка; адрес из строки Network открывается и с телефона в той же сети
-npm run build    # готовая игра в dist/, подходит любой статический хостинг
+npm run build    # готовая игра в корне: index.html и assets/
 ```
 
 ## Озвучка
@@ -35,8 +35,19 @@ npm run build    # готовая игра в dist/, подходит любой
 
 ## Публикация
 
-При каждом обновлении `main` игра собирается и выкладывается на GitHub Pages
-(`.github/workflows/pages.yml`): https://takarka.github.io/game-train/
+Сайт https://takarka.github.io/game-train/ — это корень ветки `main`
+(Settings → Pages → Deploy from a branch, `main`, `/ (root)`).
+
+После любых правок, в том числе новых звуков, нужно собрать игру и закоммитить результат,
+иначе на сайте останется старая версия:
+
+```sh
+npm run build
+git add -A && git commit -m "..." && git push origin HEAD:main
+```
+
+`index.html` и папка `assets/` в корне создаются сборкой, руками их не менять.
+Исходная страница — `src/index.html`.
 
 ## Где что лежит
 
