@@ -18,11 +18,13 @@ let lang: Lang = read('train.lang') === 'kk' ? 'kk' : 'ru';
 const buffers = new Map<string, AudioBuffer>();
 let voiceSrc: AudioBufferSourceNode | undefined;
 let voiceTimer = 0;
+let rainLevel = 0;
 
 export const getLang = (): Lang => lang;
 export function setLang(next: Lang) {
   lang = next;
   write('train.lang', next);
+  download();
   clearTimeout(voiceTimer);
   try { voiceSrc?.stop(); } catch { /* уже закончился */ }
   window.speechSynthesis?.cancel();
@@ -36,12 +38,41 @@ export function setMuted(m: boolean) {
   if (m) window.speechSynthesis?.cancel();
 }
 
-/** Записи скачиваются сразу, а не после касания: иначе первая фраза не успеет. */
-const files = Object.entries(urls).map(([path, url]) => {
-  const file = fetch(url).then(r => r.arrayBuffer());
-  file.catch(() => { /* сообщит unlock */ });
-  return [path.slice('./audio/'.length, -'.mp3'.length), file] as const;
-});
+/** Записи скачиваются сразу, а не после касания: иначе первая фраза не успеет. Второй язык — только когда его выберут. */
+const files = new Map<string, Promise<ArrayBuffer>>();
+function download() {
+  for (const [path, url] of Object.entries(urls)) {
+    const name = path.slice('./audio/'.length, -'.mp3'.length);
+    if (files.has(name) || (name.startsWith('voice-') && name.startsWith('voice-kk-') !== (lang === 'kk'))) continue;
+    const file = fetch(url).then(r => r.arrayBuffer());
+    files.set(name, file);
+    if (ctx) decode(name, file);
+    else file.catch(() => { /* сообщит decode */ });
+  }
+}
+download();
+
+/** Записи сделаны с разной громкостью и тишиной в начале: выравниваем при загрузке. */
+const levels = new Map<AudioBuffer, { gain: number; from: number }>();
+function measure(b: AudioBuffer, target: number) {
+  const chans = Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i));
+  const size = Math.round(b.sampleRate * 0.02), power: number[] = [];
+  let peak = 0;
+  for (let i = 0; i < b.length; i += size) {
+    let sum = 0, n = 0;
+    for (const c of chans) for (let k = i; k < Math.min(i + size, b.length); k++) {
+      sum += c[k] * c[k]; n++;
+      peak = Math.max(peak, Math.abs(c[k]));
+    }
+    power.push(sum / n);
+  }
+  const top = Math.max(...power);
+  if (!top) return { gain: 1, from: 0 };
+  const loud = power.filter(p => p > top * 0.03); // паузы не считаем
+  const rms = Math.sqrt(loud.reduce((a, p) => a + p, 0) / loud.length);
+  const first = power.findIndex(p => p > top * 0.001);
+  return { gain: Math.min(target / rms, 1 / peak, 12), from: Math.max(0, first * 0.02 - 0.03) };
+}
 
 /** Вызывать из обработчика касания: иначе браузер не разрешит звук. */
 export function unlock() {
@@ -72,31 +103,33 @@ export function unlock() {
   rainBus.gain.value = rainLevel * rainGain();
   rain.connect(soft).connect(rainBus).connect(master);
   rain.start();
-  for (const [name, file] of files) {
-    file.then(b => c.decodeAudioData(b))
-      .then(b => {
-        buffers.set(name, b);
-        if (name === 'music-road' || name === 'music-winter') syncMusic();
-        if (name !== 'sfx-rain') return;
-        // Настоящий дождь вместо шума; играет по кругу
-        rain.stop();
-        rain = c.createBufferSource();
-        rain.buffer = b;
-        rain.loop = true;
-        rain.connect(rainBus);
-        rain.start();
-        rainBus.gain.value = rainLevel * rainGain();
-      }).catch(e => console.warn('audio', name, e));
-  }
+  startRain = b => { // настоящий дождь вместо шума; играет по кругу
+    rain.stop();
+    rain = c.createBufferSource();
+    rain.buffer = b;
+    rain.loop = true;
+    rain.connect(rainBus);
+    rain.start();
+    rainBus.gain.value = rainLevel * rainGain();
+  };
+  for (const [name, file] of files) decode(name, file);
   window.speechSynthesis?.getVoices();
   nextNote = c.currentTime + 1.5;
   setInterval(scheduleMusic, 100);
+}
+let startRain: (b: AudioBuffer) => void;
+function decode(name: string, file: Promise<ArrayBuffer>) {
+  file.then(b => ctx!.decodeAudioData(b)).then(b => {
+    buffers.set(name, b);
+    if (name.startsWith('music-')) syncMusic();
+    else if (name === 'sfx-rain') startRain(b);
+    else levels.set(b, measure(b, name.startsWith('voice-') ? 0.2 : 0.14));
+  }).catch(e => console.warn('audio', name, e));
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { window.speechSynthesis?.cancel(); void ctx?.suspend(); } else void ctx?.resume();
 });
 
-let rainLevel = 0;
 const rainGain = () => buffers.has('sfx-rain') ? 0.45 : 0.09;
 /** Шум дождя, 0..1. */
 export function setRain(k: number) {
@@ -105,19 +138,15 @@ export function setRain(k: number) {
   if (ctx) rainBus.gain.value = k * rainGain();
 }
 
-function playBuffer(name: string, gain = 1) {
+function playBuffer(name: string) {
   const b = buffers.get(name);
   if (!ctx || !b) return;
-  const s = ctx.createBufferSource();
+  const { gain, from } = levels.get(b)!;
+  const s = ctx.createBufferSource(), g = ctx.createGain();
   s.buffer = b;
-  if (gain === 1) {
-    s.connect(master);
-  } else {
-    const g = ctx.createGain();
-    g.gain.value = gain;
-    s.connect(g).connect(master);
-  }
-  s.start();
+  g.gain.value = gain;
+  s.connect(g).connect(master);
+  s.start(0, from);
   return s;
 }
 
@@ -130,7 +159,7 @@ export function say(id: VoiceId, delay = 0) {
     if (muted || document.hidden) return;
     const name = voiceKey(id);
     if (urlOf(name)) {
-      voiceSrc = playBuffer(name, lang === 'kk' ? 2.1 : 1.25);
+      voiceSrc = playBuffer(name);
       if (voiceSrc?.buffer) duckMusic(voiceSrc.buffer.duration + 0.15);
       return;
     }
@@ -269,7 +298,11 @@ const synthAnimal: Record<AnimalId, () => number> = {
 export function animalSound(id: AnimalId) {
   if (!ctx) return 0;
   const s = playBuffer(`sfx-${id}`);
-  if (s?.buffer) { duckMusic(s.buffer.duration + 0.1); return s.buffer.duration; }
+  if (s?.buffer) {
+    const d = s.buffer.duration - levels.get(s.buffer)!.from;
+    duckMusic(d + 0.1);
+    return d;
+  }
   return synthAnimal[id]();
 }
 export function whistle() {
